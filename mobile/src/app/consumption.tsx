@@ -10,7 +10,7 @@ import {
   AwareBadge, Badge, Button, Callout, Card, Chips, EmptyState, ErrorState, Grid, LoadingState, PageHeader, Section, StatTile,
 } from "../components/ui";
 import { HospitalPicker } from "../features/surveillance/widgets";
-import { RecordUseForm, PatientDaysForm, monthLabel, monthsBack } from "../features/consumption/forms";
+import { PatientDaysForm, monthLabel, monthsBack } from "../features/consumption/forms";
 import { navRole } from "../constants/navigation";
 import { formatUgandaDate } from "../constants/uganda";
 import type { Palette } from "../constants/branding";
@@ -32,7 +32,7 @@ export default function ConsumptionScreen() {
   // Clinicians start on their own facility; the public and admins on all.
   const [hospital, setHospital] = useState(role === "clinician" || role === "lab" ? user?.hospital ?? "" : "");
   const [period, setPeriod] = useState<(typeof PERIODS)[number]>("12m");
-  const [form, setForm] = useState<null | "use" | "days">(null);
+  const [form, setForm] = useState<null | "days">(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [showAllDrugs, setShowAllDrugs] = useState(false);
 
@@ -109,7 +109,7 @@ export default function ConsumptionScreen() {
         subtitle="How much of each antibiotic is used, in WHO defined daily doses (DDD), and how use splits across the AWaRe groups."
         actions={canRecord ? (
           <>
-            <Button label="Record use" icon="add" onPress={() => { setForm("use"); setNotice(null); }} />
+            <Button label="Record use" icon="add" onPress={() => router.push("/record-use")} />
             <Button label="Patient-days" icon="calendar-outline" variant="secondary" onPress={() => { setForm("days"); setNotice(null); }} />
           </>
         ) : undefined}
@@ -120,7 +120,6 @@ export default function ConsumptionScreen() {
           <Callout tone="success" title="Saved">{notice}</Callout>
         </View>
       ) : null}
-      {form === "use" ? <RecordUseForm hospital={recordFor} onSaved={saved} onCancel={() => setForm(null)} /> : null}
       {form === "days" ? <PatientDaysForm hospital={recordFor} existing={activity.data ?? []} onSaved={saved} onCancel={() => setForm(null)} /> : null}
 
       <View style={{ gap: 10, marginBottom: 20 }}>
@@ -134,7 +133,7 @@ export default function ConsumptionScreen() {
         <Card>
           <EmptyState icon="bar-chart-outline" title="No antibiotic use in this period"
             message="Courses started on patient records appear here automatically. You can also record pharmacy or ward-stock data."
-            action={canRecord ? <Button size="sm" label="Record use" icon="add" onPress={() => setForm("use")} /> : undefined} />
+            action={canRecord ? <Button size="sm" label="Record use" icon="add" onPress={() => router.push("/record-use")} /> : undefined} />
         </Card>
       ) : (
         <>
@@ -276,7 +275,7 @@ export default function ConsumptionScreen() {
       {canRecord ? (
         <View style={styles.cols}>
           <View style={styles.col}>
-            <Section title="Recently recorded" action={<Button size="sm" variant="ghost" label="Record use" icon="add" onPress={() => setForm("use")} />}>
+            <Section title="Recently recorded" action={<Button size="sm" variant="ghost" label="Record use" icon="add" onPress={() => router.push("/record-use")} />}>
               <Card padded={false}>
                 {(uses.data ?? []).length ? (uses.data ?? []).slice(0, 8).map((u: any) => (
                   <View key={u.id} style={[styles.row, { borderBottomColor: colors.border }]}>

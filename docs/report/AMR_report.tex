@@ -1,0 +1,350 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage{placeins}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{xcolor}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,calc}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\graphicspath{{figures/}}
+\setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\setlength{\floatsep}{8pt plus 2pt minus 2pt}
+
+\begin{document}
+
+\title{AMR: A Mobile and Web Platform for Antimicrobial Resistance Surveillance, Antibiotic Consumption Monitoring and Stewardship Decision Support in Ugandan Hospitals}
+
+\author{\IEEEauthorblockN{Akandwanaho Jonan}
+\IEEEauthorblockA{\textit{Department of Computer Science} \\
+\textit{College of Computing and Information Sciences, Makerere University}\\
+Kampala, Uganda \\
+akandwanaho.jonan70@students.mak.ac.ug}}
+
+\maketitle
+
+\begin{abstract}
+Antimicrobial resistance (AMR) was associated with an estimated 4.95 million deaths in 2019, with the heaviest burden in sub-Saharan Africa. Hospitals in Uganda that want to act on it need three things at the bedside and in the laboratory: a reliable record of which organisms are resistant to which drugs, a measure of how much of each antibiotic is being used, and guidance that turns both into a treatment choice. This report describes AMR, a cross-platform application (Android, iOS and web) built with Expo and React Native on the client and FastAPI with PostgreSQL on the server. The system links every laboratory result to a registered patient, applies the WHO GLASS first-isolate rule, computes local antibiograms and the WHO resistance indicators (third-generation-cephalosporin-resistant \textit{E.~coli}, MRSA and carbapenem-resistant Enterobacterales), and measures consumption in WHO defined daily doses (DDD) and days of therapy per 100 patient-days with the AWaRe breakdown. A clinical decision support module combines these data with the Uganda Clinical Guidelines. Long data-entry tasks were redesigned as step-by-step wizards that run inside a constant navigation shell, with searchable drop-down lists replacing free text. The backend is covered by 140 automated tests. The report documents the design, the data model, the calculations, every main screen and the evaluation, and closes with the limitations that remain.
+\end{abstract}
+
+\begin{IEEEkeywords}
+antimicrobial resistance, antimicrobial stewardship, WHO GLASS, AWaRe, defined daily dose, clinical decision support, mHealth, React Native, FastAPI
+\end{IEEEkeywords}
+
+%=====================================================================
+\section{Introduction}
+%=====================================================================
+Bacterial AMR was associated with 4.95 million deaths and directly caused 1.27 million deaths in 2019, and the all-age death rate attributable to resistance was highest in western sub-Saharan Africa \cite{murray2022burden}. The World Health Organization (WHO) asks countries to measure two things to fight it: resistance in common bacteria through the Global Antimicrobial Resistance and Use Surveillance System (GLASS) \cite{who2023glass}, and antibiotic use through the AWaRe (Access, Watch, Reserve) classification, with a target of at least 60\% of consumption coming from Access antibiotics \cite{who2023aware}.
+
+In many Ugandan hospitals these data live on paper laboratory registers and ward treatment charts. Results are rarely aggregated, so prescribers choose empirical therapy without knowing local susceptibility, and stewardship teams cannot see whether Watch and Reserve antibiotics are overused. The application described here, called simply \emph{AMR}, was built to close that gap. It started as a prototype named ``Steward AMR'' and was rebuilt into a complete clinical application during this work.
+
+The contributions of this report are:
+\begin{itemize}
+  \item a role-based clinical application in which laboratory results, patients, antibiotic courses and hospital activity are stored once and reused by surveillance, consumption and decision support;
+  \item correct implementations of the WHO GLASS first-isolate rule, the WHO resistance indicators, the CLSI M39 minimum-isolate warning and the WHO ATC/DDD method, each covered by automated tests;
+  \item an interface pattern that splits long clinical forms into step-by-step wizards inside a fixed navigation shell, applied to patient registration, laboratory result entry and antibiotic-use recording;
+  \item an evaluation of the defects found in the original prototype and how each one was resolved.
+\end{itemize}
+
+%=====================================================================
+\section{Background}
+%=====================================================================
+\subsection{Resistance surveillance}
+GLASS reports the proportion of resistant isolates per pathogen and antibiotic, counting only the first isolate of a given pathogen from a patient within the surveillance period so that repeated cultures from one patient do not inflate resistance \cite{who2023glass}. The Clinical and Laboratory Standards Institute (CLSI) guideline M39 adds that a cumulative antibiogram should only report a percentage when at least 30 isolates were tested \cite{clsi2022m39}. Standard definitions of multidrug resistance were proposed by Magiorakos \textit{et al.} \cite{magiorakos2012mdr}.
+
+\subsection{Consumption measurement}
+The WHO Collaborating Centre for Drug Statistics Methodology assigns each antibiotic an Anatomical Therapeutic Chemical (ATC) code and a defined daily dose (DDD), the assumed average maintenance dose per day for the main indication in adults \cite{whocc2025atc}. Several DDDs were changed in 2019, for example oral amoxicillin from 1\,g to 1.5\,g and parenteral ampicillin from 2\,g to 6\,g \cite{whocc2019alter}. Hospital use is normally expressed per 100 patient-days, and the WHO point prevalence survey method groups the reason for each prescription into standard indication categories \cite{who2018pps}.
+
+\subsection{Local guidance}
+The Uganda Clinical Guidelines 2023 \cite{moh2023ucg} set the first-line regimens used by the decision support module. Where the guidelines are silent on resistant organisms, the module follows trial evidence; for example, piperacillin-tazobactam was inferior to meropenem for bloodstream infection caused by ceftriaxone-resistant \textit{E.~coli} or \textit{K.~pneumoniae} \cite{harris2018merino}.
+
+%=====================================================================
+\section{System Design}
+%=====================================================================
+\subsection{Architecture}
+Fig.~\ref{fig:arch} shows the architecture. One TypeScript code base built with Expo SDK~57, React Native~0.86 and Expo Router \cite{expo} produces the Android APK, the iOS build and the web site. The server is a FastAPI \cite{fastapi} application using SQLModel over a Neon PostgreSQL database in production and SQLite in tests. React Query caches server data, and an offline queue in AsyncStorage holds writes made without a connection and sends them when the device is back online.
+
+\begin{figure}[!htb]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw, rounded corners=3pt, align=center, minimum width=2.5cm, minimum height=0.85cm, fill=white},
+  db/.style={draw, cylinder, shape border rotate=90, aspect=0.25, align=center, minimum width=2cm, minimum height=1cm},
+  arr/.style={-{Stealth[length=2mm]}, thick}]
+\node[box] (and) {Android APK};
+\node[box, right=0.25cm of and] (web) {Web (GitHub Pages)};
+\node[box, below=0.55cm of $(and)!0.5!(web)$, minimum width=5.4cm] (app) {\textbf{Expo / React Native client}\\ \scriptsize Expo Router shell, React Query, offline queue};
+\node[box, below=0.6cm of app, minimum width=5.4cm] (api) {\textbf{FastAPI REST API} (Render)\\ \scriptsize auth \textbullet\ patients \textbullet\ lab \textbullet\ AMC \textbullet\ CDS \textbullet\ dashboard};
+\node[box, below left=0.6cm and -1.6cm of api, minimum width=2.4cm] (svc) {Services\\ \scriptsize GLASS, indicators,\\ \scriptsize DDD, identity};
+\node[db, below right=0.55cm and -1.4cm of api] (db) {PostgreSQL\\ \scriptsize (Neon)};
+\draw[arr] (and) -- (app); \draw[arr] (web) -- (app);
+\draw[arr] (app) -- node[right, font=\scriptsize]{HTTPS + JWT} (api);
+\draw[arr] (api) -- (svc); \draw[arr] (api) -- (db);
+\end{tikzpicture}
+\caption{System architecture. One client code base serves all platforms; all calculations run on the server.}
+\label{fig:arch}
+\end{figure}
+
+All calculations run on the server so that the phone, the web site and exported reports always agree. Continuous integration builds the web site, the Android APK and the API deployment on every push to the main branch.
+
+\subsection{Roles and access}
+Table~\ref{tab:roles} lists the roles. Anyone may register as a student and read public resistance data. A person who registers as a doctor, nurse, pharmacist or laboratory attendant gives a professional licence number and stays \emph{pending} until a hospital administrator approves the account. Only approved clinical users can see patient data, and every list and search is limited to the user's own hospital.
+
+\begin{table}[H]
+\caption{User roles and what each can do}
+\label{tab:roles}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{1.75cm}p{6.1cm}@{}}
+\toprule
+\textbf{Role} & \textbf{Access} \\
+\midrule
+Public / student & Public resistance map, guidelines, drug and organism reference, publications \\
+Pending clinician & Status screen only, until an administrator approves \\
+Doctor, nurse, pharmacist & Patients, antibiotic courses and reviews, decision support, consumption, reports, hospital chat \\
+Lab attendant & Patients and laboratory results; surveillance views \\
+Administrator & Staff approval, all hospital data, audit log \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Data model}
+Table~\ref{tab:model} summarises the main tables. Two design rules matter most. First, a laboratory result is linked to a patient only through an explicit \texttt{patient\_id}; the earlier prototype matched results to patients by name, which silently merged different people who shared a name. Second, identity fields that drive calculations are captured in structured form: date of birth (from which age at collection is derived), facility hospital number, national identification number, and admission date (from which the infection origin is derived).
+
+\begin{table}[H]
+\caption{Main database tables}
+\label{tab:model}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{2.15cm}p{5.7cm}@{}}
+\toprule
+\textbf{Table} & \textbf{Purpose and key fields} \\
+\midrule
+\texttt{patient} & Identity (name, sex, date of birth, NIN, hospital number), admission (hospital, ward, admission date, status, outcome), clinical (weight, pregnancy, allergies, renal and liver function, diagnosis) \\
+\texttt{labresult} & Patient link, organism, specimen, lab number, collection date, S/I/R per agent, first-isolate flag, infection origin \\
+\texttt{antibioticuse} & Drug, route, daily dose in mg, start date, duration, ward, indication, optional patient \\
+\texttt{hospital-}\newline\texttt{activity} & Patient-days and admissions per hospital per month \\
+\texttt{antibiotic} & Reference data incl. AWaRe group, ATC code and DDD \\
+\texttt{user},\newline\texttt{auditlog} & Accounts with role, hospital, licence, approval status; audit trail of patient actions \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+New columns are added automatically at start-up when an existing database lacks them, so deployed databases were upgraded without manual migration.
+
+\subsection{Resistance calculations}
+For every new result the server recomputes the first-isolate flag for that patient and organism: results are sorted by collection date and a result is a duplicate if an earlier isolate of the same organism from the same patient exists within 365 days. The rule is re-applied when a back-dated result is entered or a result is deleted, so a later isolate is never left excluded by mistake. Only first isolates feed the antibiogram and the three indicators:
+\begin{itemize}
+  \item \textit{E.~coli} resistant to ceftriaxone, cefotaxime or ceftazidime;
+  \item \textit{S.~aureus} resistant to cefoxitin or oxacillin (MRSA);
+  \item Enterobacterales resistant to any carbapenem (CRE).
+\end{itemize}
+Each percentage carries its isolate count, and cells with fewer than 30 isolates are flagged as statistically unreliable \cite{clsi2022m39}. When no isolates exist the value is shown as ``no data'' rather than as zero. A result whose specimen was collected more than two days after admission is classified as hospital-onset; otherwise it is community-onset.
+
+\subsection{Consumption calculations}
+Each recorded use and each patient antibiotic course is converted into an \emph{episode} with a daily dose, a route and a start and end date. The number of DDDs for an episode is
+\begin{equation}
+\mathrm{DDD} = \frac{\text{daily dose (mg)} \times \text{days}}{\text{DDD value for the route (mg)}},
+\end{equation}
+using route-specific values from the ATC/DDD index \cite{whocc2025atc,whocc2019alter}; for example ciprofloxacin has 1\,g oral and 0.8\,g parenteral. Episodes that cross a month boundary are split day by day so that each month receives only its own days. The rates are
+\begin{equation}
+\mathrm{DDD}/100\,\mathrm{PD} = \frac{\sum \mathrm{DDD}}{\text{patient-days}} \times 100,
+\end{equation}
+and the same form for days of therapy (DOT). Only hospitals and months that have reported patient-days enter the denominator; the prototype divided total use by patient-days from a subset of hospitals, which overstated the rate. The AWaRe share is the proportion of DDDs from Access, Watch and Reserve drugs, compared against the 60\% Access target \cite{who2023aware}. Colistin, which has a DDD in million units, is excluded from milligram-based totals and listed separately.
+
+\subsection{Decision support}
+The decision support module starts from the guideline protocol for the selected organism, then removes agents that are intrinsically inactive, resistant on the culture, inappropriate for the infection site (for example nitrofurantoin outside the urine), contraindicated by allergy or pregnancy, or inactive against the reported resistance mechanism. During this work the mechanism rules were corrected: a carbapenemase producer now excludes every beta-lactam in the formulary, and for an ESBL producer in the blood or in severe infection, penicillin/beta-lactamase-inhibitor combinations are no longer offered in place of a carbapenem \cite{harris2018merino}. When nothing remains, the screen says so and advises specialist input instead of promoting an unsuitable drug.
+
+%=====================================================================
+\section{Implementation of the Interface}
+%=====================================================================
+\subsection{The navigation shell}
+Every signed-in screen sits inside one shell (Fig.~\ref{fig:shell}). On screens at least 1024\,px wide a sidebar lists the features allowed for the user's role; on phones a top bar and a bottom tab bar with four primary items and a ``More'' sheet replace it. One navigation file defines the routes, their icons and the roles that may open them, so the sidebar, the bottom bar and the route guards never disagree.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_shell.png}
+\caption{The desktop shell for a doctor. The sidebar stays fixed while the content area changes. The home screen shows patients due for an antibiotic review, the hospital's resistance indicators and recent laboratory results.}
+\label{fig:shell}
+\end{figure*}
+
+\subsection{Step-by-step wizards}
+The prototype placed each long task on one scrolling page. Clinicians had to scroll past fields they had already completed, validation errors appeared far from the field that caused them, and on a phone the submit button was several screens away. We replaced these pages with a reusable \texttt{WizardFrame} component. It shows a numbered step bar, one group of fields at a time, a summary line of what has been entered so far, and a fixed footer with \emph{Back} and \emph{Next}. Users can jump back to any step they have already reached. The wizard runs inside the content area, so the sidebar and the rest of the application stay where they are. On phones the bottom tab bar is hidden during a wizard so that the footer buttons are always reachable.
+
+\subsection{Searchable drop-down lists}
+A new \texttt{Select} component opens a searchable list in a modal sheet. It replaces free-text entry for any value that must match reference data: antibiotic, dose unit, frequency, duration, ward, indication and reporting month. This removed a class of silent errors in which a misspelt drug name or an unknown unit produced no DDD at all.
+
+%=====================================================================
+\section{Screens and Workflows}
+%=====================================================================
+\subsection{Registering and finding patients}
+The patient wizard has five steps: Find, Identity, Admission, Clinical and Review. The Find step searches the hospital's existing patients first. Before saving, the server checks for likely duplicates using the national identification number, the hospital number, or name with date of birth, and the user is shown any match before a second record is created. Fig.~\ref{fig:record} shows the resulting patient record, which brings together identity, active courses with review dates, laboratory results and the timeline.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_patient_record.png}
+\caption{Patient record. Identity, admission details, active antibiotic courses with their review date, linked laboratory results and actions (record result, start course, decision support) appear on one page.}
+\label{fig:record}
+\end{figure*}
+
+\subsection{Entering a laboratory result}
+Laboratory entry was the most error-prone task in the prototype. It now runs as a five-step wizard (Fig.~\ref{fig:lab}). Step~1 selects a registered patient or registers a new one in place, with the same duplicate check; a result cannot be saved without a patient. Step~2 records the specimen, the laboratory number (unique within a hospital) and the collection date, and shows the infection origin computed from the admission date. Step~3 selects the organism. Step~4 shows the agent panel for that organism and specimen, with S, I and R buttons for each agent; untested agents are left blank. Step~5 summarises everything, including whether the isolate counts as a first isolate, before saving.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.243\textwidth]{c_lab_register.png}\hfill
+\includegraphics[width=0.243\textwidth]{c_lab_specimen.png}\hfill
+\includegraphics[width=0.243\textwidth]{c_lab_results.png}\hfill
+\includegraphics[width=0.243\textwidth]{c_lab_review.png}
+\caption{Laboratory result wizard, from left: registering the patient in place (step 1), the specimen step with the derived infection origin (step 2), the susceptibility panel for the organism (step 4), and the review before saving (step 5).}
+\label{fig:lab}
+\end{figure*}
+
+\subsection{Surveillance}
+The resistance screen (Fig.~\ref{fig:resistance}) shows the indicators, the trend over time and the hospital antibiogram with isolate counts. Cells based on fewer than 30 isolates are marked. Public users see a national view; clinical users see their own hospital.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_resistance.png}
+\caption{Resistance surveillance: WHO indicators with isolate counts, trend, and the cumulative antibiogram built from first isolates only.}
+\label{fig:resistance}
+\end{figure*}
+
+\subsection{Consumption dashboard}
+The consumption screen (Fig.~\ref{fig:consumption}) reports DDD and DOT per 100 patient-days, the AWaRe mix against the 60\% Access target, the top antibiotics, the breakdown by ward, the monthly trend, and the list of recorded uses with a delete action for mistakes. A banner states which months lack patient-days and are therefore excluded from rates. Patient-days are entered per month through a month drop-down that offers the last twelve months.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_consumption.png}
+\caption{Consumption dashboard: rates per 100 patient-days, AWaRe mix, top antibiotics and wards, and the data sources counted.}
+\label{fig:consumption}
+\end{figure*}
+
+\subsection{Recording antibiotic use}
+\label{sec:recorduse}
+\textit{Problem.} In the prototype, \emph{Record use} opened a form inside the consumption dashboard. Ten inputs (drug, route, dose, unit, frequency, start date, duration, ward, indication and patient-days) shared one panel with the charts. On a phone the form pushed the dashboard far down the page. Drug, unit, frequency and ward were free text, so a typing error such as ``ceftriaxon'' or a unit of ``gm'' was accepted but contributed nothing to the DDD total, and the user had no way to see what the entry would count for before saving.
+
+\textit{Analysis.} The inputs fall into three natural groups that match how a prescription is read: \emph{what} was given (drug and route), \emph{how much and for how long} (start, duration, dose and frequency), and \emph{where and why} (ward and indication). Each group is short enough to fit one phone screen. Almost every value comes from a known list, so choice beats typing. The only computed result the user cares about is the number of DDDs, which should be visible while the dose is being entered.
+
+\textit{Solution.} We moved the task to its own route, \texttt{/record-use}, as a four-step wizard: Antibiotic, Course, Ward and reason, and Review (Fig.~\ref{fig:recorduse}). The antibiotic is picked from a searchable list that shows the AWaRe group and ATC code of each drug, and the route from a second list; once both are chosen the screen states the drug's AWaRe group and its WHO DDD for that route. The course step offers \emph{Today} and \emph{Yesterday} shortcuts, a duration list with an ``Other'' option, a unit list and a frequency list, and it shows a live preview such as ``2\,g a day = 1.00 DDD per day; over 5 days: 5.0 DDD in total''. The ward list is built from wards already used in the hospital, and the indication list follows the WHO point prevalence survey categories \cite{who2018pps}. The review step shows every value before saving, and the completion screen offers \emph{Record another} or a return to the dashboard. Patient-days entry stayed on the dashboard because it is a single field per month.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.49\columnwidth]{c_record_dropdown.png}\hfill
+\includegraphics[width=0.49\columnwidth]{c_record_course.png}
+\caption{Recording antibiotic use. Left: step 1, choosing the drug from a searchable list that shows each AWaRe group. Right: step 2, the course with drop-down unit and frequency and a live DDD preview.}
+\label{fig:recorduse}
+\end{figure}
+
+\subsection{Decision support}
+Fig.~\ref{fig:cds} shows the decision support screen for a carbapenemase- and ESBL-producing \textit{K.~pneumoniae} bloodstream infection. With the corrected rules, no beta-lactam is offered. Each excluded agent is listed with its reason, and the safety warning asks for a full susceptibility panel and infectious-diseases advice.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=0.78\columnwidth]{c_cds.png}
+\caption{Decision support for a carbapenemase-producing isolate in blood. Every beta-lactam is listed under ``Avoid'' with its reason.}
+\label{fig:cds}
+\end{figure}
+
+\subsection{Administration and reporting}
+Administrators approve or reject pending clinicians after checking the licence number (Fig.~\ref{fig:staff}), and see pending counts on their home screen. The reports screen exports surveillance and consumption summaries as CSV files for the hospital stewardship committee and for national reporting.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_staff.png}
+\caption{Staff management: pending clinical registrations with role, hospital and licence number, ready for approval or rejection.}
+\label{fig:staff}
+\end{figure*}
+
+\subsection{Phone layout}
+Fig.~\ref{fig:phones} shows the same features on a 390\,px phone screen. The bottom bar holds Home, Patients, Resistance and Consumption, with the remaining features under More. A clinician whose account is not yet approved sees only a status screen.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[height=6.2cm]{c_phones_clinician.png}\hspace{6mm}
+\includegraphics[height=6.2cm]{c_phones_flows.png}
+\caption{Phone layout. From left: clinician home, patient record, consumption dashboard, the record-use wizard, and the pending-approval screen.}
+\label{fig:phones}
+\end{figure*}
+
+%=====================================================================
+\section{Testing and Evaluation}
+%=====================================================================
+\subsection{Automated tests}
+The backend has 140 tests written with pytest that run against an in-memory SQLite database (Table~\ref{tab:tests}). They check the calculations with hand-worked values (for example that ceftriaxone 2\,g once daily equals 1.00 DDD per day), the security rules (role checks, hospital scoping, pending accounts) and the regressions fixed during this work. The client has 18 Jest tests and passes the TypeScript compiler with no errors.
+
+\begin{table}[!t]
+\caption{Backend test suite by area}
+\label{tab:tests}
+\centering
+\footnotesize
+\begin{tabular}{@{}lr@{}}
+\toprule
+\textbf{Area} & \textbf{Tests} \\
+\midrule
+Dashboard, indicators, antibiogram, surveillance & 38 \\
+Antibiotic consumption (DDD, DOT, AWaRe) & 18 \\
+Decision support & 15 \\
+Patients, identity, stratification, search & 33 \\
+Authentication, roles, administration, security & 33 \\
+Audit and assistant & 3 \\
+\midrule
+\textbf{Total} & \textbf{140} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Defects resolved}
+Table~\ref{tab:defects} lists the most important defects found in the prototype and how each was resolved. Several of them produced wrong numbers without any visible error, which is the most dangerous kind of fault in a surveillance tool.
+
+\begin{table}[!t]
+\caption{Main defects found and their resolution}
+\label{tab:defects}
+\centering
+\footnotesize
+\begin{tabular}{@{}p{3.6cm}p{4.25cm}@{}}
+\toprule
+\textbf{Defect} & \textbf{Resolution} \\
+\midrule
+Lab results linked to patients by name; unknown names created new patients & Explicit patient link required; patient chosen or registered in the wizard \\
+Repeat isolates counted, inflating resistance & GLASS first-isolate rule, recomputed on back-dating and deletion \\
+Outdated DDDs (amoxicillin, ampicillin) and one DDD for all routes & 2019 WHO values and route-specific DDDs \\
+Rates divided by patient-days from only some hospitals & Only reporting hospitals and months counted \\
+Patient courses ignored in consumption & Courses converted to episodes and counted \\
+Clinical accounts active on registration & Licence number and administrator approval \\
+Search and chat across all hospitals & Scoped to the user's hospital \\
+Sex stored as M, F, male, Female & Normalised to one vocabulary \\
+Carbapenemase producer still offered piperacillin-tazobactam & All beta-lactams excluded; ESBL bloodstream rule added \\
+Long single-page forms & Wizards with drop-down lists \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Usability review}
+We reviewed each redesigned task against Nielsen's heuristics \cite{nielsen1993usability}. The wizards improved \emph{visibility of system status} (the step bar and the summary line), \emph{error prevention} (drop-down lists and validation per step) and \emph{recognition rather than recall} (the review step). Recording a typical course went from one panel with ten inputs to four screens with at most four inputs each, and no step needs scrolling on a 390\,px phone. A formal study with clinicians has not yet been carried out.
+
+%=====================================================================
+\section{Limitations and Future Work}
+%=====================================================================
+The DDD table covers the antibiotics in the local formulary and must be updated when the WHO publishes changes. Paediatric use is reported in adult DDDs, as the WHO method requires, which underestimates exposure in children; days of therapy are shown alongside for that reason. Resistance interpretation relies on the S, I or R entered by the laboratory, so the system cannot detect a wrong breakpoint. The decision support module is advisory and must not replace clinical judgement. Future work includes a usability study with clinicians and laboratory staff in a Kampala hospital, direct import from laboratory analysers and WHONET, export in the GLASS submission format, and push notifications for courses that are due for review.
+
+%=====================================================================
+\section{Conclusion}
+%=====================================================================
+We rebuilt a prototype into AMR, an application that links laboratory results, patients and antibiotic courses, and turns them into resistance indicators, consumption rates and treatment advice that follow WHO and CLSI methods. The main lesson was that correctness depends as much on the interface as on the formulas: most wrong numbers in the prototype came from free text and missing links in data entry. Step-by-step wizards and drop-down lists inside a constant navigation shell made the right entry the easy one.
+
+\section*{Source Code}
+The source code, this report and its figures are available at \url{https://github.com/RWANGOGA/medical}.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

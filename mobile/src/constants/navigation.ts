@@ -45,7 +45,7 @@ export const NAV_ITEMS: NavItem[] = [
   { key: "resistance", label: "Resistance", i18n: "nav.resistance", icon: "pulse-outline", route: "/resistance",
     section: "Surveillance", roles: EVERYONE, primary: EVERYONE },
   { key: "consumption", label: "Consumption", i18n: "nav.consumption", icon: "bar-chart-outline",
-    route: "/consumption", section: "Surveillance", roles: EVERYONE },
+    route: "/consumption", section: "Surveillance", roles: EVERYONE, match: ["/record-use"] },
   { key: "reports", label: "Stewardship report", icon: "document-text-outline", route: "/reports",
     section: "Surveillance", roles: CLINICAL },
 
@@ -95,7 +95,7 @@ export function isActive(item: NavItem, pathname: string): boolean {
 }
 
 /** Routes that need a verified clinical account. */
-export const CLINICAL_ROUTES = ["patients", "patient", "add-patient", "add-lab-result", "chat", "reports", "audit"];
+export const CLINICAL_ROUTES = ["patients", "patient", "add-patient", "add-lab-result", "record-use", "chat", "reports", "audit"];
 /** Routes that need any signed-in account. */
 export const SIGNED_IN_ROUTES = ["cds", "profile", "staff"];
 

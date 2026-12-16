@@ -213,12 +213,21 @@ def recommend(
 
         if payload.mrsa and "beta-lactam" in drug.tags:
             return False, "is inactive against MRSA (mecA/PBP2a)"
-        if payload.carbapenemase and "carbapenem" in drug.tags:
-            return False, "is unreliable with carbapenemase production"
-        if payload.esbl and (
-            "cephalosporin" in drug.tags and "carbapenem" not in drug.tags
-        ):
-            return False, "is unreliable against ESBL producers"
+        # Carbapenemases (KPC, NDM, OXA-48) hydrolyse penicillins, penicillin/
+        # beta-lactamase-inhibitor combinations, cephalosporins and carbapenems,
+        # so no beta-lactam in this formulary is reliable.
+        if payload.carbapenemase and "beta-lactam" in drug.tags:
+            return False, "is hydrolysed by carbapenemases (all beta-lactams in this formulary)"
+        if payload.esbl and "beta-lactam" in drug.tags and "carbapenem" not in drug.tags:
+            if "cephalosporin" in drug.tags:
+                return False, "is unreliable against ESBL producers"
+            if "BLI" not in drug.tags:
+                return False, "is hydrolysed by ESBL enzymes"
+            # Penicillin/BLI combinations were inferior to meropenem for
+            # ceftriaxone-resistant E. coli / K. pneumoniae bacteraemia
+            # (MERINO trial); keep them only for non-severe, non-blood infections.
+            if site in {"blood", "bacteremia", "bacteraemia"} or payload.severe:
+                return False, "is not recommended for ESBL bloodstream or severe infection (use a carbapenem)"
 
         if payload.allergy_penicillin and (
             "beta-lactam" in drug.tags or "penicillin" in drug.tags

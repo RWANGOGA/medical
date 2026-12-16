@@ -4,58 +4,210 @@
 [![Build APK](https://github.com/RWANGOGA/medical/actions/workflows/build-apk.yml/badge.svg)](https://github.com/RWANGOGA/medical/actions/workflows/build-apk.yml)
 [![Deploy API](https://github.com/RWANGOGA/medical/actions/workflows/deploy-api.yml/badge.svg)](https://github.com/RWANGOGA/medical/actions/workflows/deploy-api.yml)
 
-**AMR** is an antimicrobial-resistance (AMR) surveillance and stewardship
-platform built for Ugandan hospitals. It runs on the web, as an installable PWA,
-and as a native Android app, and it keeps working offline so clinicians in
-low-connectivity settings are never blocked.
+**AMR** helps Ugandan hospitals track antimicrobial resistance and use antibiotics
+well. Clinicians record patients, cultures and antibiotic courses; the app turns
+those records into a facility antibiogram, resistance alerts, antibiotic
+consumption (WHO DDD / AWaRe) and stewardship reports. It runs on the web, as an
+installable PWA and as an Android app, and keeps working offline.
 
-- 🌐 Web app: https://rwangoga.github.io/medical/
-- 📱 Android APK: https://github.com/RWANGOGA/medical/releases/download/apk-latest/medical.apk
-- 🔌 API: https://medical-sbit.onrender.com/api/v1
-- 📥 Install help: https://rwangoga.github.io/medical/download.html
+| | |
+|---|---|
+| 🌐 Web app | https://rwangoga.github.io/medical/ |
+| 📱 Android APK | https://github.com/RWANGOGA/medical/releases/download/apk-latest/medical.apk |
+| 🔌 API | https://medical-sbit.onrender.com/api/v1 (OpenAPI docs at `/docs`) |
+| 📄 Project report (IEEE) | [`docs/report/AMR_report.pdf`](docs/report/AMR_report.pdf) |
 
-## Highlights
+![Clinician home](docs/report/figures/doctor_home.png)
 
-- **Uganda-first content** — Uganda Clinical Guidelines 2023 first-line therapy,
-  WHO priority pathogens, national referral hospitals, districts, common brand
-  names, specimen/diagnosis quick-picks, `Africa/Kampala` date formatting.
-- **Offline-first** — AsyncStorage response cache, queued writes replayed on
-  reconnect, live offline/queue indicators, service worker caching only the app
-  shell (never authenticated API traffic).
-- **Install anywhere** — persistent "Install app" + direct APK download on every
-  page; PWA install prompt; Android APK built in CI via `expo prebuild` +
-  Gradle (device ABIs only).
-- **Benchmarks** — WHO GLASS, WHONET and EARS-Net alignment; GLASS first-isolate
-  rule; AWaRe (Access/Watch/Reserve) stratification; AMC consumption (DDD) and
-  age/sex/ward/origin stratification.
-- **Clinical decision support** — CDS engine, global AMR model, treatment
-  recommendations, audit trail.
-- **Stewardship reports** — in-app report (workload, AWaRe, GLASS data quality,
-  antibiogram, high-resistance alerts) plus CSV export.
-- **Multi-language** — English, Luganda, Swahili via an in-app language switcher.
-- **Patient care record** — antibiotic courses with days of therapy, the 48–72 h
-  stewardship review (continue / narrow / IV→oral / escalate / stop), stop reason and
-  outcome, linked cultures with S/I/R, "organism resistant to active drug" alerts, and
-  discharge / transfer / death.
-- **Honest surveillance** — every trend, %R, antibiogram cell and alert is computed
-  from recorded first isolates and shown with its denominator; published global
-  estimates are labelled as reference only.
-- **Roles & verification** — doctors, nurses, pharmacists and laboratory staff
-  self-register with a licence number and stay *pending* until an administrator
-  approves them (Staff & approvals). Students get learning features only. Patient
-  data, lab entry, reports and the clinical discussion require a verified clinical
-  account; the discussion is scoped to the user's hospital.
-- **Privacy** — patient/lab data scoped to the caller's hospital plus own records;
-  admins see all; per-user offline cache/queue so a second user on a shared
-  device can never read the previous user's data.
-- **First-run onboarding tour** and friendly empty states throughout.
+---
 
-## Navigation
+## Contents
 
-One shell draws all navigation (`mobile/src/components/shell.tsx`), driven by
-`mobile/src/constants/navigation.ts`: a grouped sidebar on desktop, a top bar plus
-four bottom tabs and "More" on phones. Each role gets its own home screen
-(public, student, pending, clinician/lab, admin).
+1. [Features](#features)
+2. [Who can do what](#who-can-do-what)
+3. [Main workflows](#main-workflows)
+4. [How the numbers are calculated](#how-the-numbers-are-calculated)
+5. [Architecture](#architecture)
+6. [Data model](#data-model)
+7. [Local development](#local-development)
+8. [Testing](#testing)
+9. [Deployment](#deployment)
+10. [Upgrading an existing deployment](#upgrading-an-existing-deployment)
+11. [Security and privacy](#security-and-privacy)
+12. [Repository layout](#repository-layout)
+
+---
+
+## Features
+
+**Clinical**
+- **Patient record** — identity (date of birth or estimated age, NIN, hospital
+  number), admission (ward, admission date, diagnosis), clinical factors (weight,
+  allergies with explicit "no known allergies", pregnancy, kidney and liver
+  function, immunocompromised), cultures and antibiotic courses on one screen.
+- **Antibiotic courses** — days of therapy, AWaRe group, the 48–72 h stewardship
+  review (continue / narrow / IV→oral / escalate / stop), stop reason and outcome,
+  discharge / transfer / death, and a warning when the patient is on a drug the
+  latest isolate is resistant to.
+- **Lab results** — organism-specific AST panels (WHO GLASS / CLSI first-tier
+  agents, including cefoxitin for MRSA), live CRE / ESBL / MRSA / VRE flags, lab
+  accession numbers, automatic infection-origin classification.
+- **Decision support** — first-line, alternative and reserve options from Uganda
+  Clinical Guidelines 2023 and WHO AWaRe, filled in from the patient record and
+  latest culture. Resistance mechanisms are respected: a carbapenemase producer
+  excludes every beta-lactam, and ESBL bloodstream infection is not offered
+  piperacillin-tazobactam in place of a carbapenem (MERINO trial).
+- **Clinical discussion** — real-time chat for verified staff, per hospital.
+- **Clinical assistant** — LLM assistant (Groq) for resistance and dosing questions.
+
+**Surveillance**
+- **Resistance** — antibiogram (% susceptible with *n*, CLSI M39 small-sample flag),
+  headline indicators (3GC-resistant *E. coli*, MRSA, CRE) with denominators,
+  yearly trends, per-organism resistance, empiric "90 % rule" checker,
+  stratification by age, sex, ward and infection origin, WHO GLASS data quality.
+- **Consumption** — DDD and days of therapy per 100 patient-days, AWaRe balance
+  against the WHO ≥ 60 % Access target, Reserve use, ward and drug breakdowns.
+  Courses on patient records are counted automatically.
+- **Stewardship report** — workload, indicators, antibiogram, high-resistance pairs,
+  data quality; CSV export.
+
+**Reference** — UCG 2023 guidelines, organism and antibiotic search with Uganda brand
+names, publications library (admin-curated).
+
+**Platform** — offline-first (cached reads, queued writes), English / Luganda /
+Swahili, light and dark themes, PWA install and Android APK, role-based navigation.
+
+## Who can do what
+
+| Role | How they get access | Can use |
+|---|---|---|
+| Public | — | Home, resistance, consumption, guidelines, search |
+| Student | Self-registers, approved automatically | The above plus decision support and publications |
+| Doctor / nurse / pharmacist | Self-registers with a licence number, **pending** until an admin approves | Patients, lab results, courses, consumption entry, reports, discussion, activity log |
+| Laboratory | As above | Lab results first; patients and reports |
+| Administrator | Provisioned by an existing admin | Everything, across all facilities, plus **Staff & approvals** |
+
+Unverified clinical accounts see a "waiting for approval" home and cannot open
+patient data. Administrators approve on **Staff & approvals** after checking the
+practising licence (UMDPC, UNMC, PSU or AHPC).
+
+## Main workflows
+
+Long forms are **step-by-step flows inside the content area**: the sidebar (desktop)
+or bottom bar (phone) never changes, only the step does. A progress bar lets you go
+back to any completed step and nothing typed is lost.
+
+| Flow | Steps |
+|---|---|
+| Register patient | Check existing records → Identity → Admission → Clinical → Review |
+| Enter lab result | Patient (find or register inline, with duplicate check) → Specimen → Organism → Susceptibility → Review |
+| Record antibiotic use | Antibiotic → Course → Ward & reason → Review (dropdowns for drug, route, duration, unit, frequency, ward, indication) |
+
+| Lab result flow | Record-use dropdown |
+|---|---|
+| ![Lab result step](docs/report/figures/lab_step4_results.png) | ![Dropdown](docs/report/figures/record_use_dropdown.png) |
+
+## How the numbers are calculated
+
+All indicators are computed from records in this deployment; nothing is estimated
+or extrapolated, and every figure shows its denominator.
+
+- **First-isolate rule (WHO GLASS)** — only the first isolate per patient, organism
+  and specimen type within 365 days counts. The flag is recomputed for the patient
+  and organism whenever a result is added, back-dated or deleted.
+- **Indicators** — 3GC-resistant *E. coli* (ceftriaxone / cefotaxime / ceftazidime R);
+  MRSA (*S. aureus* cefoxitin / oxacillin R); CRE (Enterobacterales carbapenem R).
+- **Antibiogram** — % susceptible = S / (S + I + R) among first isolates; cells with
+  fewer than 30 isolates are flagged (CLSI M39).
+- **Infection origin** — specimen collected more than 2 days after the admission
+  date = hospital-onset, otherwise community (editable).
+- **DDD** — WHO ATC/DDD values including the 2019 alterations, route-specific where
+  WHO gives different oral and parenteral DDDs (amoxicillin, amoxicillin-clavulanate,
+  ampicillin, ciprofloxacin, clindamycin). Without a dose, 1 DDD per day is assumed
+  (GLASS fallback). Colistin (DDD in million units) always uses the fallback.
+- **Rates** — DDD and DOT per 100 patient-days use only facilities that reported
+  patient-days for that month. Courses crossing a month boundary are split by day.
+- **Patient courses as consumption** — dose and frequency are parsed from the
+  course ("2 g", "8 hourly"); weight-based or unclear doses use the fallback.
+
+## Architecture
+
+```
+Expo app (web · PWA · Android) ──HTTPS/JSON──▶ FastAPI ──SQLModel──▶ PostgreSQL (Neon)
+   │  React Query + AsyncStorage cache          │  routers → services          │
+   │  offline write queue                        │  JWT auth, role checks       │
+   └─ WebSocket (clinical discussion) ──────────▶│  audit log                    │
+                                                 └─ Groq LLM (assistant, optional)
+```
+
+| Layer | Technology |
+|---|---|
+| Frontend | Expo SDK 57, React Native 0.86, Expo Router, React Query, AsyncStorage |
+| Backend | FastAPI, SQLModel / SQLAlchemy, Pydantic v2, python-jose (JWT), passlib/bcrypt |
+| Database | PostgreSQL on Neon (SQLite for tests and local fallback) |
+| CI/CD | GitHub Actions: Pages web export, Gradle APK build, Render deploy hook |
+
+## Data model
+
+Main tables (`backend/app/models.py`):
+
+| Table | Holds |
+|---|---|
+| `user` | accounts, role, hospital, `approval_status`, `license_number` |
+| `patient` | identity, admission, clinical factors, `antibiotic_timeline` (courses and reviews, JSON), `status` |
+| `labresult` | organism, specimen, S/I/R panel, `lab_number`, first-isolate flags, age/sex/ward at collection, infection origin |
+| `antibioticuse` | consumption episodes entered directly (pharmacy / ward stock) |
+| `hospitalactivity` | monthly patient-days per facility |
+| `organism`, `antibiotic`, `treatmentprotocol` | reference data (AWaRe, ATC/DDD) |
+| `chatmessage`, `auditlog`, `publication` | discussion, accountability, library |
+
+## Local development
+
+### Backend
+
+```bash
+cd backend
+cp ../.env.example .env            # set DATABASE_URL and JWT_SECRET
+python -m venv .venv && source .venv/bin/activate
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8010
+```
+
+| Variable | Purpose |
+|---|---|
+| `DATABASE_URL` | PostgreSQL connection string (SQLite used if unset) |
+| `JWT_SECRET` | required when `ENVIRONMENT=production` |
+| `CORS_ORIGINS` | comma-separated browser origins |
+| `GROQ_API_KEY` | optional, enables the clinical assistant and translation |
+| `SEED_DEMO_USERS`, `SEED_DOCTOR_PASSWORD`, `SEED_ADMIN_PASSWORD` | optional demo accounts (never in production) |
+
+### App
+
+```bash
+cd mobile
+npm install
+EXPO_PUBLIC_API_URL=http://localhost:8010/api/v1 npx expo start --web
+```
+
+## Testing
+
+```bash
+cd backend && python -m pytest -q          # 140 tests
+cd mobile  && npx tsc --noEmit && npx jest  # type-check + unit tests
+```
+
+Backend tests cover authentication and approval, hospital scoping, the care record
+and 48–72 h review, lab–patient linking rules, first-isolate recompute, indicators,
+antibiogram and stratification, consumption maths (route DDDs, month split,
+denominators, course parsing) and input validation.
+
+## Deployment
+
+- **Web** — `deploy-web.yml` runs `expo export --platform web` and publishes to GitHub
+  Pages on every push to `main` touching `mobile/**`.
+- **Android** — `build-apk.yml` runs `expo prebuild` + Gradle and publishes
+  `medical.apk` to the `apk-latest` release.
+- **API** — `deploy-api.yml` calls the Render deploy hook on pushes touching `backend/**`.
 
 ## Upgrading an existing deployment
 
@@ -65,114 +217,45 @@ idempotent), so no manual SQL is needed:
 | Table | Column | Purpose |
 |---|---|---|
 | `patient` | `ward`, `status`, `outcome_note` | care episode and outcome |
-| `patient` | `date_of_birth` | exact age at any date (age stays as a fallback) |
+| `patient` | `date_of_birth` | exact age at any date (age kept as fallback) |
 | `patient` | `hospital_number` | facility patient / IP number, used in duplicate checks |
 | `patient` | `admission_date` | classifies isolates as hospital-onset (> 2 days) |
 | `labresult` | `lab_number` | lab accession number, unique per hospital |
-| `user` | `approval_status`, `license_number` | clinical account verification | Existing accounts keep `approval_status=approved`,
-so nobody is locked out; only new self-registrations start as `pending`.
+| `user` | `approval_status`, `license_number` | clinical account verification |
 
-## Tech stack
+Existing accounts keep `approval_status=approved`; only new self-registrations start
+as `pending`.
 
-| Layer | Technology |
-|---|---|
-| Frontend | Expo 57 / React Native, Expo Router, React Query, AsyncStorage |
-| Backend | FastAPI, SQLModel, Pydantic, uvicorn |
-| Database | Neon (serverless Postgres), psycopg2 |
-| CI/CD | GitHub Actions (APK via Gradle, Pages web export, Render API deploy) |
-| Hosting | GitHub Pages (web), Render (API), GitHub Releases (APK) |
+## Security and privacy
+
+- Patient and lab data are scoped to the user's hospital (plus patients they
+  registered); administrators see the network. Patient search follows the same rule.
+- Lab results link to a patient **only** by explicit patient ID — never by matching
+  names — and take name, sex, age and hospital from the patient record.
+- Clinical discussion history, presence and broadcasts are per hospital.
+- Every create / update / delete is written to the activity log.
+- `.env` files are git-ignored; rotate the Neon password if it is ever exposed.
 
 ## Repository layout
 
 ```
 medical/
-├── backend/            # FastAPI app (routers, models, services)
+├── backend/
 │   ├── app/
-│   ├── tests/
-│   ├── .env.example
-│   └── requirements.txt
-├── mobile/             # Expo app (web + Android + iOS)
-│   ├── src/
-│   │   ├── app/        # file-based routes
-│   │   ├── components/ # shared UI (top bar, nav, footer, empty state, tour)
-│   │   ├── context/    # auth, theme, assistant, i18n
-│   │   ├── features/   # home, publications
-│   │   ├── hooks/      # offline, PWA install
-│   │   ├── i18n/       # en / lg / sw dictionaries
-│   │   ├── services/   # API client, offline cache/queue
-│   │   └── constants/  # branding, downloads, Uganda reference data
-│   ├── public/         # manifest, service worker, icons, download.html
-│   └── app.json
-├── .github/workflows/  # build-apk, deploy-web, deploy-api
-├── .env.example
-└── README.md
+│   │   ├── routers/      # auth, patients, care (courses/reviews), lab, amc, dashboard, reports, chat, admin …
+│   │   ├── services/     # indicators, antibiogram, surveillance, stratification, amc, identity, auth, audit
+│   │   ├── data/         # WHO ATC/DDD reference, global AMR reference
+│   │   ├── models.py  db.py  seed.py  main.py
+│   └── tests/            # pytest suite
+├── mobile/
+│   ├── src/app/          # routes (Expo Router)
+│   ├── src/components/   # shell (sidebar/bottom bar), ui kit, wizard, select
+│   ├── src/features/     # home screens, patient form, surveillance widgets, consumption
+│   ├── src/constants/    # navigation, AST panels, Uganda reference data, branding
+│   └── src/services/     # API client and offline queue
+├── docs/report/          # IEEE project report (LaTeX + PDF + figures)
+└── .github/workflows/    # web, APK and API pipelines
 ```
-
-## Local development
-
-### Backend
-
-```bash
-cd backend
-cp ../.env.example .env   # then edit DATABASE_URL / JWT_SECRET
-python -m venv .venv && source .venv/bin/activate
-pip install -r requirements.txt
-uvicorn app.main:app --host 0.0.0.0 --port 8010
-```
-
-Environment variables (see `.env.example`):
-
-- `DATABASE_URL` — Neon (or any Postgres) connection string
-- `JWT_SECRET` — required in production
-- `CORS_ORIGINS` — comma-separated browser origins
-- `GROQ_API_KEY` — optional, for the clinical assistant
-- `SEED_DEMO_USERS` / `SEED_*_PASSWORD` — optional demo accounts
-
-### Mobile / web
-
-```bash
-cd mobile
-npm install
-EXPO_PUBLIC_API_URL=http://localhost:8010/api/v1 npx expo start --web --port 8081
-```
-
-### Tests
-
-```bash
-cd mobile && npx tsc --noEmit && npx jest
-cd backend && python -m pytest -q
-```
-
-## Deployment
-
-- **Web (GitHub Pages)** — `.github/workflows/deploy-web.yml` runs `expo export --platform web`
-  and publishes `dist/` to Pages on every push to `main` touching `mobile/**`.
-- **Android APK** — `.github/workflows/build-apk.yml` runs `expo prebuild` + `./gradlew
-  assembleRelease` (device ABIs only), uploads an artifact and publishes `medical.apk`
-  to the `apk-latest` release. Optional signing via `ANDROID_KEYSTORE_*` secrets.
-- **API (Render)** — `.github/workflows/deploy-api.yml` deploys on push to `main`.
-
-## Offline behaviour
-
-- GET responses are cached in AsyncStorage and served when offline.
-- Writes made offline are queued and replayed on reconnect (`flushPendingMutations`).
-- The service worker caches only the app shell; authenticated API traffic is never
-  cached at the HTTP layer.
-- A live "Offline · saved data / N queued" indicator is shown in the top bar
-  (web) and navigation bar (native).
-
-## Internationalisation
-
-Languages: English (`en`), Luganda (`lg`), Swahili (`sw`). Dictionaries live in
-`mobile/src/i18n/`. Add a new locale by creating a dictionary file and registering
-it in `mobile/src/i18n/index.ts` and `LOCALES`.
-
-## Security notes
-
-- `.env` / `.env.local` are git-ignored; only `.env.example` (with a placeholder
-  password) is committed.
-- Rotate the Neon password if it is ever exposed.
-- Patient data is scoped to the caller's hospital plus own records; admins see all.
 
 ## Licence
 

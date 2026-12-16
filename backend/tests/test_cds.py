@@ -176,3 +176,23 @@ def test_new_priority_pathogen_is_culture_directed(client, auth_headers):
     assert any("Meropenem" in x for x in body["avoid"])
     # Colistin is the only susceptible option, so it is promoted to the front.
     assert any("Colistin" in x for x in body["first_line"])
+
+
+def test_carbapenemase_excludes_every_beta_lactam(client, auth_headers):
+    res = client.post("/api/v1/cds/recommend", headers=auth_headers, json={
+        "organism_id": "kpneumo", "carbapenemase": True, "esbl": True, "infection_site": "blood",
+    })
+    assert res.status_code == 200, res.text
+    body = res.json()
+    offered = " ".join(body["first_line"] + body["second_line"] + body["reserve"]).lower()
+    for drug in ("piperacillin", "meropenem", "ceftriaxone", "amoxicillin", "cefepime"):
+        assert drug not in offered, f"{drug} offered for a carbapenemase producer"
+
+
+def test_esbl_bacteraemia_prefers_carbapenem_over_pip_tazo(client, auth_headers):
+    body = client.post("/api/v1/cds/recommend", headers=auth_headers, json={
+        "organism_id": "ecoli", "esbl": True, "infection_site": "blood",
+    }).json()
+    offered = " ".join(body["first_line"] + body["second_line"]).lower()
+    assert "piperacillin" not in offered and "ceftriaxone" not in offered
+    assert "meropenem" in " ".join(body["first_line"] + body["second_line"] + body["reserve"]).lower()

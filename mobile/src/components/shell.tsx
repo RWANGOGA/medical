@@ -31,7 +31,7 @@ import { downloadApk } from "../constants/downloads";
 
 /** Routes that render without the phone bottom bar. */
 // Full-screen forms have their own action bar at the bottom.
-const NO_BOTTOM_BAR = ["/login", "/register", "/chat", "/add-lab-result"];
+const NO_BOTTOM_BAR = ["/login", "/register", "/chat", "/add-lab-result", "/add-patient", "/record-use"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
