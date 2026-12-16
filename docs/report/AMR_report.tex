@@ -7,9 +7,10 @@
 \usepackage{graphicx}
 \usepackage{float}
 \usepackage{placeins}
-\usepackage{booktabs}
 \usepackage{array}
-\usepackage{xcolor}
+\usepackage[table]{xcolor}
+\definecolor{tablehead}{gray}{0.88}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
 \usepackage{tikz}
 \usetikzlibrary{positioning,arrows.meta,shapes.geometric,fit,calc}
 \usepackage[hidelinks]{hyperref}
@@ -17,6 +18,7 @@
 
 \graphicspath{{figures/}}
 \setlength{\textfloatsep}{8pt plus 2pt minus 2pt}
+\renewcommand{\arraystretch}{1.25}
 \setlength{\floatsep}{8pt plus 2pt minus 2pt}
 
 \begin{document}
@@ -25,9 +27,16 @@
 
 \author{\IEEEauthorblockN{Akandwanaho Jonan}
 \IEEEauthorblockA{\textit{Department of Computer Science} \\
-\textit{College of Computing and Information Sciences, Makerere University}\\
-Kampala, Uganda \\
-akandwanaho.jonan70@students.mak.ac.ug}}
+\textit{College of Computing and Information Sciences} \\
+\textit{Makerere University}, Kampala, Uganda \\
+akandwanaho.jonan70@students.mak.ac.ug \\
+Tel: +256\,756\,348\,528}
+\and
+\IEEEauthorblockN{Alimpa Moses}
+\IEEEauthorblockA{\textit{MBChB (Medicine and Surgery) student} \\
+\textit{School of Medicine, College of Health Sciences} \\
+\textit{Makerere University}, Kampala, Uganda \\
+Tel: +256\,704\,346\,800}}
 
 \maketitle
 
@@ -103,16 +112,14 @@ Table~\ref{tab:roles} lists the roles. Anyone may register as a student and read
 \label{tab:roles}
 \centering
 \footnotesize
-\begin{tabular}{@{}p{1.75cm}p{6.1cm}@{}}
-\toprule
-\textbf{Role} & \textbf{Access} \\
-\midrule
-Public / student & Public resistance map, guidelines, drug and organism reference, publications \\
-Pending clinician & Status screen only, until an administrator approves \\
-Doctor, nurse, pharmacist & Patients, antibiotic courses and reviews, decision support, consumption, reports, hospital chat \\
-Lab attendant & Patients and laboratory results; surveillance views \\
-Administrator & Staff approval, all hospital data, audit log \\
-\bottomrule
+\begin{tabular}{|L{1.75cm}|L{5.85cm}|}
+\hline
+\rowcolor{tablehead}\textbf{Role} & \textbf{Access} \\ \hline
+Public / student & Public resistance map, guidelines, drug and organism reference, publications \\ \hline
+Pending clinician & Status screen only, until an administrator approves \\ \hline
+Doctor, nurse, pharmacist & Patients, antibiotic courses and reviews, decision support, consumption, reports, hospital chat \\ \hline
+Lab attendant & Patients and laboratory results; surveillance views \\ \hline
+Administrator & Staff approval, all hospital data, audit log \\ \hline
 \end{tabular}
 \end{table}
 
@@ -124,17 +131,15 @@ Table~\ref{tab:model} summarises the main tables. Two design rules matter most. 
 \label{tab:model}
 \centering
 \footnotesize
-\begin{tabular}{@{}p{2.15cm}p{5.7cm}@{}}
-\toprule
-\textbf{Table} & \textbf{Purpose and key fields} \\
-\midrule
-\texttt{patient} & Identity (name, sex, date of birth, NIN, hospital number), admission (hospital, ward, admission date, status, outcome), clinical (weight, pregnancy, allergies, renal and liver function, diagnosis) \\
-\texttt{labresult} & Patient link, organism, specimen, lab number, collection date, S/I/R per agent, first-isolate flag, infection origin \\
-\texttt{antibioticuse} & Drug, route, daily dose in mg, start date, duration, ward, indication, optional patient \\
-\texttt{hospital-}\newline\texttt{activity} & Patient-days and admissions per hospital per month \\
-\texttt{antibiotic} & Reference data incl. AWaRe group, ATC code and DDD \\
-\texttt{user},\newline\texttt{auditlog} & Accounts with role, hospital, licence, approval status; audit trail of patient actions \\
-\bottomrule
+\begin{tabular}{|L{2.0cm}|L{5.6cm}|}
+\hline
+\rowcolor{tablehead}\textbf{Table} & \textbf{Purpose and key fields} \\ \hline
+\texttt{patient} & Identity (name, sex, date of birth, NIN, hospital number), admission (hospital, ward, admission date, status, outcome), clinical (weight, pregnancy, allergies, renal and liver function, diagnosis) \\ \hline
+\texttt{labresult} & Patient link, organism, specimen, lab number, collection date, S/I/R per agent, first-isolate flag, infection origin \\ \hline
+\texttt{antibiotic-}\newline\texttt{use} & Drug, route, daily dose in mg, start date, duration, ward, indication, optional patient \\ \hline
+\texttt{hospital-}\newline\texttt{activity} & Patient-days and admissions per hospital per month \\ \hline
+\texttt{antibiotic} & Reference data incl. AWaRe group, ATC code and DDD \\ \hline
+\texttt{user},\newline\texttt{auditlog} & Accounts with role, hospital, licence, approval status; audit trail of patient actions \\ \hline
 \end{tabular}
 \end{table}
 
@@ -286,19 +291,16 @@ The backend has 140 tests written with pytest that run against an in-memory SQLi
 \label{tab:tests}
 \centering
 \footnotesize
-\begin{tabular}{@{}lr@{}}
-\toprule
-\textbf{Area} & \textbf{Tests} \\
-\midrule
-Dashboard, indicators, antibiogram, surveillance & 38 \\
-Antibiotic consumption (DDD, DOT, AWaRe) & 18 \\
-Decision support & 15 \\
-Patients, identity, stratification, search & 33 \\
-Authentication, roles, administration, security & 33 \\
-Audit and assistant & 3 \\
-\midrule
-\textbf{Total} & \textbf{140} \\
-\bottomrule
+\begin{tabular}{|l|r|}
+\hline
+\rowcolor{tablehead}\textbf{Area} & \textbf{Tests} \\ \hline
+Dashboard, indicators, antibiogram, surveillance & 38 \\ \hline
+Antibiotic consumption (DDD, DOT, AWaRe) & 18 \\ \hline
+Decision support & 15 \\ \hline
+Patients, identity, stratification, search & 33 \\ \hline
+Authentication, roles, administration, security & 33 \\ \hline
+Audit and assistant & 3 \\ \hline
+\textbf{Total} & \textbf{140} \\ \hline
 \end{tabular}
 \end{table}
 
@@ -310,21 +312,19 @@ Table~\ref{tab:defects} lists the most important defects found in the prototype 
 \label{tab:defects}
 \centering
 \footnotesize
-\begin{tabular}{@{}p{3.6cm}p{4.25cm}@{}}
-\toprule
-\textbf{Defect} & \textbf{Resolution} \\
-\midrule
-Lab results linked to patients by name; unknown names created new patients & Explicit patient link required; patient chosen or registered in the wizard \\
-Repeat isolates counted, inflating resistance & GLASS first-isolate rule, recomputed on back-dating and deletion \\
-Outdated DDDs (amoxicillin, ampicillin) and one DDD for all routes & 2019 WHO values and route-specific DDDs \\
-Rates divided by patient-days from only some hospitals & Only reporting hospitals and months counted \\
-Patient courses ignored in consumption & Courses converted to episodes and counted \\
-Clinical accounts active on registration & Licence number and administrator approval \\
-Search and chat across all hospitals & Scoped to the user's hospital \\
-Sex stored as M, F, male, Female & Normalised to one vocabulary \\
-Carbapenemase producer still offered piperacillin-tazobactam & All beta-lactams excluded; ESBL bloodstream rule added \\
-Long single-page forms & Wizards with drop-down lists \\
-\bottomrule
+\begin{tabular}{|L{3.65cm}|L{3.95cm}|}
+\hline
+\rowcolor{tablehead}\textbf{Defect} & \textbf{Resolution} \\ \hline
+Lab results linked to patients by name; unknown names created new patients & Explicit patient link required; patient chosen or registered in the wizard \\ \hline
+Repeat isolates counted, inflating resistance & GLASS first-isolate rule, recomputed on back-dating and deletion \\ \hline
+Outdated DDDs (amoxicillin, ampicillin) and one DDD for all routes & 2019 WHO values and route-specific DDDs \\ \hline
+Rates divided by patient-days from only some hospitals & Only reporting hospitals and months counted \\ \hline
+Patient courses ignored in consumption & Courses converted to episodes and counted \\ \hline
+Clinical accounts active on registration & Licence number and administrator approval \\ \hline
+Search and chat across all hospitals & Scoped to the user's hospital \\ \hline
+Sex stored as M, F, male, Female & Normalised to one vocabulary \\ \hline
+Carbapenemase producer still offered piperacillin-tazobactam & All beta-lactams excluded; ESBL bloodstream rule added \\ \hline
+Long single-page forms & Wizards with drop-down lists \\ \hline
 \end{tabular}
 \end{table}
 
