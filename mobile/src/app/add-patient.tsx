@@ -11,8 +11,7 @@ import { useAuth } from "../context/AuthContext";
 import { Palette } from "../constants/branding";
 import { UGANDA_COMMON_DIAGNOSES, UGANDA_REFERRAL_HOSPITALS } from "../constants/uganda";
 import { Screen } from "../components/screen";
-import { NavigationBar } from "../components/navigation-bar";
-import { AppFooter } from "../components/footer";
+import { PageHeader } from "../components/ui";
 
 type Phase = "find" | "results" | "form";
 
@@ -30,6 +29,8 @@ const emptyForm = {
   diagnosis: "",
   infection_site: "",
   culture_results: "",
+  ward: "",
+  immunocompromised: false as boolean,
 };
 
 export default function AddPatientScreen() {
@@ -79,6 +80,8 @@ export default function AddPatientScreen() {
         diagnosis: editPatient.diagnosis || "",
         infection_site: editPatient.infection_site || "",
         culture_results: editPatient.culture_results || "",
+        ward: editPatient.ward || "",
+        immunocompromised: !!editPatient.immunocompromised,
       });
       setPhase("form");
     }
@@ -142,14 +145,15 @@ export default function AddPatientScreen() {
         await api.updatePatient(editId, payload);
         queryClient.invalidateQueries({ queryKey: ["patients"] });
         queryClient.invalidateQueries({ queryKey: ["patient", editId] });
+        queryClient.invalidateQueries({ queryKey: ["patient-record", editId] });
         Alert.alert("Record updated", "The patient record has been saved.", [
           { text: "OK", onPress: () => router.back() },
         ]);
       } else {
-        await api.createPatient(payload);
+        const created: any = await api.createPatient(payload);
         queryClient.invalidateQueries({ queryKey: ["patients"] });
-        Alert.alert("Record created", "The patient has been registered.", [
-          { text: "OK", onPress: () => router.back() },
+        Alert.alert("Patient registered", "Next, start antibiotic courses and add culture results on the patient record.", [
+          { text: "Open record", onPress: () => (created?.id && created.id > 0 ? router.replace(`/patient/${created.id}`) : router.replace("/patients")) },
         ]);
       }
     } catch (error: any) {
@@ -162,19 +166,11 @@ export default function AddPatientScreen() {
   return (
     <>
       <Stack.Screen options={{ title: editId ? "Edit Patient" : "Register Patient" }} />
-      <Screen scroll keyboardAvoid contentStyle={{ padding: 20, paddingBottom: 40 }}>
-
-      {/* Navigation buttons — appear on every page */}
-      <NavigationBar colors={colors} />
+      <Screen scroll keyboardAvoid wide={false}>
 
       {phase === "find" && (
           <>
-            <View style={styles.header}>
-              <Text style={styles.title}>Patient Lookup</Text>
-              <Text style={styles.subtitle}>
-                Records are checked against the database before registration to prevent duplicates.
-              </Text>
-            </View>
+            <PageHeader back title="Register patient" subtitle="Step 1 of 2 · First check that the patient is not already registered, to avoid duplicate records." />
 
             <View style={styles.section}>
               <Text style={styles.sectionTitle}>Search existing records</Text>
@@ -221,14 +217,7 @@ export default function AddPatientScreen() {
 
         {phase === "results" && (
           <>
-            <View style={styles.header}>
-              <Text style={styles.title}>Existing records found</Text>
-              <Text style={styles.subtitle}>
-                {matches.length} matching {matches.length === 1 ? "record" : "records"} in the database.
-                Review the details below — if this is the same patient, open the record and edit it
-                instead of creating a duplicate.
-              </Text>
-            </View>
+            <PageHeader title="Possible existing records" subtitle="Open the existing record if it is the same person, or continue to register a new patient." />
 
             {matches.map((p) => (
               <View key={p.id} style={styles.matchCard}>
@@ -269,14 +258,7 @@ export default function AddPatientScreen() {
 
         {phase === "form" && (
           <>
-            <View style={styles.header}>
-              <Text style={styles.title}>{editId ? "Edit Patient Record" : "New Patient Record"}</Text>
-              <Text style={styles.subtitle}>
-                {editId
-                  ? "Update the clinical details below. Changes are saved to the existing record."
-                  : "No existing record was found. Enter the patient details below."}
-              </Text>
-            </View>
+            <PageHeader back title={editId ? "Edit patient" : "Register patient"} subtitle={editId ? "Update the clinical details. Antibiotic courses are managed on the patient record." : "Step 2 of 2 · Clinical details used by decision support"} />
 
             {editId && loading === false && editPatient === undefined ? (
               <View style={{ paddingVertical: 40, alignItems: "center" }}>
@@ -423,6 +405,27 @@ export default function AddPatientScreen() {
                   </View>
 
                   <View style={styles.inputGroup}>
+                    <Text style={styles.label}>Ward / unit</Text>
+                    <TextInput
+                      style={styles.input}
+                      value={formData.ward}
+                      onChangeText={(t) => setFormData({ ...formData, ward: t })}
+                      placeholder="e.g., Medical ward 4B, ICU, Maternity"
+                      placeholderTextColor={colors.subtext}
+                    />
+                  </View>
+
+                  <TouchableOpacity
+                    style={[styles.inputGroup, { flexDirection: "row", alignItems: "center", gap: 10 }]}
+                    onPress={() => setFormData({ ...formData, immunocompromised: !formData.immunocompromised })}
+                    accessibilityRole="checkbox"
+                    accessibilityState={{ checked: formData.immunocompromised }}
+                  >
+                    <Ionicons name={formData.immunocompromised ? "checkbox" : "square-outline"} size={22} color={colors.primary} />
+                    <Text style={[styles.label, { marginBottom: 0 }]}>Immunocompromised (e.g. advanced HIV, chemotherapy, transplant)</Text>
+                  </TouchableOpacity>
+
+                  <View style={styles.inputGroup}>
                     <Text style={styles.label}>Infection site</Text>
                     <TextInput
                       style={styles.input}
@@ -434,7 +437,7 @@ export default function AddPatientScreen() {
                   </View>
 
                   <View style={styles.inputGroup}>
-                    <Text style={styles.label}>Culture results</Text>
+                    <Text style={styles.label}>Microbiology notes (optional)</Text>
                     <TextInput
                       style={[styles.input, styles.textArea]}
                       value={formData.culture_results}
@@ -518,8 +521,6 @@ export default function AddPatientScreen() {
           </>
         )}
 
-        {/* Footer with app features — appears on every page */}
-        <AppFooter colors={colors} />
       </Screen>
     </>
   );

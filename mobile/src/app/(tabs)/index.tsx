@@ -1,44 +1,23 @@
-import { useMemo } from "react";
-import { View, Text, ActivityIndicator, StyleSheet } from "react-native";
 import { useAuth } from "../../context/AuthContext";
-import { useTheme } from "../../context/ThemeContext";
-import { DoctorDashboard } from "../../features/home/DoctorDashboard";
-import { AdminDashboard } from "../../features/home/AdminDashboard";
-import { PublicHome } from "../../features/home/PublicHome";
+import { navRole } from "../../constants/navigation";
+import { LoadingState } from "../../components/ui";
+import { ClinicianHome } from "../../features/home/ClinicianHome";
+import { AdminHome } from "../../features/home/AdminHome";
+import { PendingHome, PublicHome } from "../../features/home/PublicHome";
 
+/** One home route, a different home per role. */
 export default function HomeScreen() {
-  const { isAuthenticated, isAdmin, user, isLoading } = useAuth();
-  const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-
-  if (isLoading) {
-    return (
-      <View style={styles.loadingContainer}>
-        <ActivityIndicator size="large" color={colors.primary} />
-        <Text style={styles.loadingText}>Loading…</Text>
-      </View>
-    );
+  const { user, isLoading } = useAuth();
+  if (isLoading) return <LoadingState />;
+  switch (navRole(user)) {
+    case "admin":
+      return <AdminHome />;
+    case "clinician":
+    case "lab":
+      return <ClinicianHome />;
+    case "pending":
+      return <PendingHome />;
+    default:
+      return <PublicHome />;
   }
-
-  if (isAuthenticated && user) {
-    if (isAdmin) {
-      return <AdminDashboard colors={colors} />;
-    }
-    return <DoctorDashboard user={user} colors={colors} />;
-  }
-
-  return <PublicHome colors={colors} />;
-}
-
-function makeStyles(c: { background: string; primary: string; subtext: string }) {
-  return StyleSheet.create({
-    loadingContainer: {
-      flex: 1,
-      justifyContent: "center",
-      alignItems: "center",
-      backgroundColor: c.background,
-      gap: 12,
-    },
-    loadingText: { fontSize: 14, color: c.subtext, fontWeight: "600" },
-  });
 }

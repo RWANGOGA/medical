@@ -1,35 +1,30 @@
-
-import { useMemo, useState } from "react";
-import {
-  View, Text, StyleSheet, TextInput, TouchableOpacity,
-  ActivityIndicator, Alert, KeyboardAvoidingView, Platform,
-} from "react-native";
+import { useState } from "react";
+import { Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { api } from "../services/api";
-import { Palette, BRANDING } from "../constants/branding";
 import { useTheme } from "../context/ThemeContext";
-import { Ionicons } from "@expo/vector-icons";
 import { useAuth } from "../context/AuthContext";
-import { NavigationBar } from "../components/navigation-bar";
-import { AppFooter } from "../components/footer";
+import { Button, Callout, Field, Input } from "../components/ui";
+import { AuthLayout } from "../features/auth/AuthLayout";
 
 export default function LoginScreen() {
   const router = useRouter();
   const { login } = useAuth();
   const { colors } = useTheme();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
 
-  const handleLogin = async () => {
-    if (!username.trim() || !password.trim()) {
-      Alert.alert("Missing Info", "Please enter username and password.");
+  const submit = async () => {
+    if (!username.trim() || !password) {
+      setError("Enter your username and password.");
       return;
     }
     setLoading(true);
+    setError(null);
     try {
-      const res = await api.login(username, password);
+      const res = await api.login(username.trim(), password);
       await login(res.access_token, {
         id: res.user_id,
         username: res.username,
@@ -37,98 +32,36 @@ export default function LoginScreen() {
         role: res.role,
         hospital: res.hospital,
         specialization: res.specialization,
+        approval_status: res.approval_status,
+        email: res.email,
       });
-      router.replace("/(tabs)");
+      router.replace("/");
     } catch (e: any) {
-      Alert.alert("Login Failed", e.message || "Invalid credentials.");
+      setError(e?.status === 401 ? "Incorrect username or password." : e?.message || "Could not sign in. Check your connection.");
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <KeyboardAvoidingView
-      style={styles.container}
-      behavior={Platform.OS === "ios" ? "padding" : "height"}
+    <AuthLayout
+      title="Sign in"
+      subtitle="Steward AMR · antimicrobial stewardship for Ugandan hospitals"
+      footer={
+        <Text style={{ color: colors.subtext, fontSize: 14 }}>
+          New here?{" "}
+          <Text style={{ color: colors.primary, fontWeight: "700" }} onPress={() => router.push("/register")}>Create an account</Text>
+        </Text>
+      }
     >
-      <View style={styles.column}>
-        <View style={styles.header}>
-          <Ionicons name="shield-checkmark" size={48} color={colors.primary} />
-          <Text style={styles.title}>Sign In</Text>
-          <Text style={styles.subtitle}>{BRANDING.officialName}</Text>
-        </View>
-
-        <View style={styles.form}>
-          <TextInput
-            style={styles.input}
-            placeholder="Username"
-            placeholderTextColor={colors.subtext}
-            value={username}
-            onChangeText={setUsername}
-            autoCapitalize="none"
-          />
-          <TextInput
-            style={styles.input}
-            placeholder="Password"
-            placeholderTextColor={colors.subtext}
-            value={password}
-            onChangeText={setPassword}
-            secureTextEntry
-          />
-          <TouchableOpacity
-            style={[styles.button, loading && styles.buttonDisabled]}
-            onPress={handleLogin}
-            disabled={loading}
-          >
-            {loading ? (
-              <ActivityIndicator color={colors.onPrimary} />
-            ) : (
-              <Text style={styles.buttonText}>Sign In</Text>
-            )}
-          </TouchableOpacity>
-        </View>
-
-        <TouchableOpacity onPress={() => router.replace("/register")}>
-          <Text style={styles.registerLink}>Don't have an account? Sign up</Text>
-        </TouchableOpacity>
-      </View>
-
-      {/* Navigation buttons — appear on every page */}
-      <NavigationBar colors={colors} />
-
-      {/* Footer with app features — appear on every page */}
-      <AppFooter colors={colors} />
-    </KeyboardAvoidingView>
+      {error ? <View style={{ marginBottom: 14 }}><Callout tone="danger">{error}</Callout></View> : null}
+      <Field label="Username">
+        <Input value={username} onChangeText={setUsername} autoCapitalize="none" autoComplete="username" placeholder="e.g. dr.nakato" />
+      </Field>
+      <Field label="Password">
+        <Input value={password} onChangeText={setPassword} secureTextEntry autoComplete="password" onSubmitEditing={submit} placeholder="••••••••" />
+      </Field>
+      <Button label="Sign in" onPress={submit} loading={loading} full />
+    </AuthLayout>
   );
-}
-
-function makeStyles(c: Palette) {
-  return StyleSheet.create({
-    container: { flex: 1, backgroundColor: c.background, justifyContent: "center", padding: 24 },
-    column: { maxWidth: 480, width: "100%", alignSelf: "center" },
-    header: { alignItems: "center", marginBottom: 40 },
-    title: { fontSize: 26, fontWeight: "800", color: c.text, marginTop: 12 },
-    subtitle: { fontSize: 14, color: c.subtext, marginTop: 4, textAlign: "center" },
-    form: { gap: 12 },
-    input: {
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: 12,
-      paddingHorizontal: 16,
-      paddingVertical: 14,
-      fontSize: 16,
-      color: c.text,
-    },
-    button: {
-      backgroundColor: c.primary,
-      borderRadius: 12,
-      paddingVertical: 16,
-      alignItems: "center",
-      marginTop: 8,
-    },
-    buttonDisabled: { opacity: 0.6 },
-    buttonText: { color: c.onPrimary, fontSize: 16, fontWeight: "700" },
-    registerLink: { textAlign: "center", color: c.primary, fontSize: 14, marginTop: 24, fontWeight: "600" },
-  });
 }

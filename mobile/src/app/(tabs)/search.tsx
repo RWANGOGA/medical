@@ -4,15 +4,16 @@ import {
   View, Text, TextInput, TouchableOpacity, ScrollView, StyleSheet,
   LayoutAnimation, Platform, UIManager,
 } from "react-native";
-import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { CONTENT_MAX_WIDTH, Screen } from "../../components/screen";
+import { PageHeader } from "../../components/ui";
+import { navRole } from "../../constants/navigation";
 import { api } from "../../services/api";
 import { Palette } from "../../constants/branding";
 import { brandsFor } from "../../constants/uganda";
 import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
 import { Ionicons } from "@expo/vector-icons";
-import { CONTENT_MAX_WIDTH } from "../../components/screen";
 import { EmptyState } from "../../components/empty-state";
 
 if (Platform.OS === "android" && UIManager.setLayoutAnimationEnabledExperimental) {
@@ -30,13 +31,24 @@ function OrganismCard({ o, styles, colors }: { o: any; styles: any; colors: Pale
           <Text style={styles.orgName}>{o.name}</Text>
           <Text style={styles.sub}>{o.gram}</Text>
         </View>
-        <View style={styles.badge}><Text style={styles.badgeText}>{o.resistance_rate}% R</Text></View>
+        {o.local?.isolates ? (
+          <View style={styles.badge}><Text style={styles.badgeText}>{o.local.pct_r}% R · n={o.local.isolates}</Text></View>
+        ) : (
+          <View style={[styles.badge, { backgroundColor: colors.surfaceAlt }]}><Text style={[styles.badgeText, { color: colors.subtext }]}>No local isolates</Text></View>
+        )}
         <Ionicons name={open ? "chevron-up" : "chevron-down"} size={16} color={colors.subtext} style={{ marginLeft: 8 }} />
       </View>
       {open && (
         <View style={styles.expanded}>
           <Text style={styles.expLabel}>Clinical importance</Text>
           <Text style={styles.expText}>{o.clinical_importance}</Text>
+          <Text style={styles.expLabel}>Resistance</Text>
+          <Text style={styles.expText}>
+            {o.local?.isolates
+              ? `Locally, ${o.local.pct_r}% of ${o.local.tests} susceptibility results from ${o.local.isolates} first isolate(s) were resistant. `
+              : "No isolates recorded locally yet. "}
+            Published global estimate: about {o.resistance_rate}% (reference only, not your hospital&apos;s data).
+          </Text>
           <Text style={styles.expLabel}>Common diseases</Text>
           <View style={styles.chipRow}>
             {(o.diseases || []).map((d: string) => <Text key={d} style={styles.chip}>{d}</Text>)}
@@ -85,11 +97,12 @@ function AntibioticCard({ a, styles, colors }: { a: any; styles: any; colors: Pa
 export default function SearchScreen() {
   const router = useRouter();
   const { colors } = useTheme();
-  const { isAuthenticated } = useAuth();
-  const insets = useSafeAreaInsets();
+  const { user } = useAuth();
+  const canSeePatients = ["clinician", "lab", "admin"].includes(navRole(user));
+  const params = useLocalSearchParams<{ q?: string }>();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(params.q ?? "");
   const [tab, setTab] = useState<Tab>("organisms");
 
   const { data: organisms } = useQuery({ queryKey: ["organisms"], queryFn: api.getOrganismsPublic });
@@ -97,7 +110,7 @@ export default function SearchScreen() {
   const { data: patients, isError: patientsErr } = useQuery({
     queryKey: ["patients"],
     queryFn: api.getPatients,
-    enabled: isAuthenticated,
+    enabled: canSeePatients,
   });
 
   const query = q.trim().toLowerCase();
@@ -120,10 +133,10 @@ export default function SearchScreen() {
   const switchTab = (t: Tab) => { LayoutAnimation.easeInEaseOut(); setTab(t); };
 
   return (
-    <View style={styles.container}>
-      <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.headerInner}>
-          <Text style={styles.headerTitle}>Search</Text>
+    <Screen>
+      <PageHeader title="Search" subtitle="Organisms, antibiotics (with Uganda brand names) and, for clinical staff, patients." />
+      <View>
+        <View>
 
           {/* Search bar */}
           <View style={styles.searchBar}>
@@ -144,7 +157,7 @@ export default function SearchScreen() {
 
           {/* Tab pills */}
           <View style={styles.tabRow}>
-            {(["organisms", "antibiotics", "patients"] as Tab[]).map((t) => (
+            {((canSeePatients ? ["organisms", "antibiotics", "patients"] : ["organisms", "antibiotics"]) as Tab[]).map((t) => (
               <TouchableOpacity key={t} style={[styles.tabPill, tab === t && styles.tabPillActive]} onPress={() => switchTab(t)}>
                 <Text style={[styles.tabPillText, tab === t && styles.tabPillTextActive]}>
                   {t.charAt(0).toUpperCase() + t.slice(1)}
@@ -155,7 +168,7 @@ export default function SearchScreen() {
         </View>
       </View>
 
-      <ScrollView contentContainerStyle={styles.resultsContent} keyboardShouldPersistTaps="handled">
+      <View style={{ paddingTop: 16 }}>
         {tab === "organisms" && (
           orgResults.length ? orgResults.map((o: any) => <OrganismCard key={o.id} o={o} styles={styles} colors={colors} />)
           : <EmptyState colors={colors} icon="search-outline" title="No organisms match" subtitle={`No results for "${q}".`} />
@@ -190,8 +203,8 @@ export default function SearchScreen() {
             <EmptyState colors={colors} icon="people-outline" title="No patients match" subtitle={q ? `No patients match "${q}".` : "Try a different search."} />
           )
         )}
-      </ScrollView>
-    </View>
+      </View>
+    </Screen>
   );
 }
 

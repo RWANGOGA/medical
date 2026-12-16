@@ -6,7 +6,7 @@ from jose import JWTError, jwt
 
 from app.db import engine, get_session
 from app.models import ChatMessage, User
-from app.services.auth import SECRET_KEY, ALGORITHM, get_current_user
+from app.services.auth import SECRET_KEY, ALGORITHM, is_verified_clinician, require_clinical_user
 
 router = APIRouter(prefix="/chat", tags=["Chat"])
 
@@ -35,17 +35,24 @@ class ConnectionManager:
         self.active.pop(user_id, None)
 
     async def broadcast_presence(self):
-        await self.broadcast({
-            "type": "presence",
-            "online": [
-                {"id": uid, "name": i["name"], "role": i["role"], "hospital": i["hospital"]}
-                for uid, i in self.active.items()
-            ],
-        })
+        # Each hospital sees only its own colleagues; admins see everyone.
+        for uid, info in list(self.active.items()):
+            visible = [
+                {"id": oid, "name": o["name"], "role": o["role"], "hospital": o["hospital"]}
+                for oid, o in self.active.items()
+                if info["role"] == "admin" or o["hospital"] == info["hospital"]
+            ]
+            try:
+                await info["ws"].send_text(json.dumps({"type": "presence", "online": visible}))
+            except Exception:
+                self.active.pop(uid, None)
 
-    async def broadcast(self, payload: dict):
+    async def broadcast(self, payload: dict, hospital: str):
+        """Send to everyone in ``hospital`` plus administrators."""
         dead = []
-        for uid, info in self.active.items():
+        for uid, info in list(self.active.items()):
+            if info["role"] != "admin" and info["hospital"] != hospital:
+                continue
             try:
                 await info["ws"].send_text(json.dumps(payload))
             except Exception:
@@ -67,12 +74,20 @@ class ConnectionManager:
 manager = ConnectionManager()
 
 
+def _visible(msg: ChatMessage, user: User) -> bool:
+    """The clinical channel is per hospital; administrators moderate all."""
+    return user.role == "admin" or msg.sender_hospital == user.hospital
+
+
 @router.get("/messages", response_model=list)
-def get_messages(session: Session = Depends(get_session), current_user: User = Depends(get_current_user)):
+def get_messages(session: Session = Depends(get_session), current_user: User = Depends(require_clinical_user)):
     # Return a bounded, chronological window: chat attachments are stored inline
     # as base64, so unbounded history would exhaust mobile memory and bandwidth.
+    stmt = select(ChatMessage)
+    if current_user.role != "admin":
+        stmt = stmt.where(ChatMessage.sender_hospital == current_user.hospital)
     rows = session.exec(
-        select(ChatMessage).order_by(ChatMessage.id.desc()).limit(MAX_HISTORY_MESSAGES)
+        stmt.order_by(ChatMessage.id.desc()).limit(MAX_HISTORY_MESSAGES)
     ).all()
     return list(reversed(rows))
 
@@ -88,7 +103,7 @@ async def chat_websocket(websocket: WebSocket, token: str = Query(...)):
 
     with Session(engine) as session:
         user = session.get(User, user_id)
-        if not user or not user.is_active:
+        if not user or not user.is_active or not is_verified_clinician(user):
             await websocket.close(code=1008)
             return
 
@@ -174,7 +189,7 @@ async def handle_send(data: dict, user: User, session: Session):
         "reactions": msg.reactions,
         "read_by": msg.read_by,
         "is_edited": msg.is_edited,
-    })
+    }, hospital=msg.sender_hospital)
 
 
 async def handle_reaction(data: dict, user: User, session: Session):
@@ -184,7 +199,7 @@ async def handle_reaction(data: dict, user: User, session: Session):
         return
 
     msg = session.get(ChatMessage, msg_id)
-    if not msg:
+    if not msg or not _visible(msg, user):
         return
 
     reactions = list(msg.reactions or [])
@@ -203,7 +218,7 @@ async def handle_reaction(data: dict, user: User, session: Session):
         "type": "reaction",
         "id": msg_id,
         "reactions": reactions,
-    })
+    }, hospital=msg.sender_hospital)
 
 
 async def handle_read(data: dict, user: User, session: Session):
@@ -212,7 +227,7 @@ async def handle_read(data: dict, user: User, session: Session):
         return
 
     msg = session.get(ChatMessage, msg_id)
-    if not msg:
+    if not msg or not _visible(msg, user):
         return
 
     read_by = list(msg.read_by or [])
@@ -236,6 +251,8 @@ async def handle_edit(data: dict, user: User, session: Session):
     new_message = (data.get("message") or "").strip()
     if not msg_id or not new_message:
         return
+    if len(new_message) > MAX_TEXT_CHARS:
+        raise ValueError(f"Message is too long (limit {MAX_TEXT_CHARS} characters).")
 
     msg = session.get(ChatMessage, msg_id)
     if not msg or msg.sender_id != user.id:
@@ -251,7 +268,7 @@ async def handle_edit(data: dict, user: User, session: Session):
         "id": msg_id,
         "message": new_message,
         "is_edited": True,
-    })
+    }, hospital=msg.sender_hospital)
 
 
 async def handle_delete(data: dict, user: User, session: Session):
@@ -271,4 +288,4 @@ async def handle_delete(data: dict, user: User, session: Session):
     await manager.broadcast({
         "type": "delete",
         "id": msg_id,
-    })
+    }, hospital=msg.sender_hospital)

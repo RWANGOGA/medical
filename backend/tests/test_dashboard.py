@@ -207,17 +207,16 @@ def test_hospitals_from_patients_and_lab_results(client, auth_headers):
 
 # --- Lab Result Linking to Patients ---
 
-def test_lab_result_creates_patient_if_not_exists(client, auth_headers):
-    """Uploading a lab result with a new patient name creates a patient record."""
+def test_lab_result_does_not_invent_patients(client, auth_headers):
+    """An unmatched name stays on the isolate; no placeholder patient (age 0,
+    'Pending diagnosis') is created in the clinical patient list."""
     res = client.post(f"{LAB_BASE}/results", json=LAB_RESULT_HOSPITAL_C, headers=auth_headers)
     assert res.status_code == 200
+    assert res.json()["patient_id"] is None
+    assert res.json()["patient_name"] == "Lab Patient"
 
-    # Check that a patient was created
-    patients_res = client.get("/api/v1/patients/", headers=auth_headers)
-    assert patients_res.status_code == 200
-    patients = patients_res.json()
-    patient_names = [p["name"] for p in patients]
-    assert "Lab Patient" in patient_names
+    patients = client.get("/api/v1/patients/", headers=auth_headers).json()
+    assert "Lab Patient" not in [p["name"] for p in patients]
 
 
 def test_lab_result_links_to_existing_patient(client, auth_headers):

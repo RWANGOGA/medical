@@ -100,3 +100,29 @@ async def get_optional_user(
 
     set_audit_user(user)
     return user
+
+# Roles that may see identifiable patient data and the clinical discussion.
+CLINICAL_ROLES = {"doctor", "nurse", "pharmacist", "lab_attendant", "admin"}
+
+
+async def require_clinical_user(current_user: User = Depends(get_current_user)) -> User:
+    """Verified clinical staff only (students and unverified accounts are refused)."""
+    if current_user.role == "admin":
+        return current_user
+    if current_user.role not in CLINICAL_ROLES:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="This area is limited to verified clinical staff.",
+        )
+    if (current_user.approval_status or "approved") != "approved":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Your account is awaiting verification by an administrator.",
+        )
+    return current_user
+
+
+def is_verified_clinician(user: User) -> bool:
+    return user.role == "admin" or (
+        user.role in CLINICAL_ROLES and (user.approval_status or "approved") == "approved"
+    )

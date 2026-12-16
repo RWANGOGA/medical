@@ -4,23 +4,16 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel
 from sqlmodel import Session, select
 from collections import defaultdict
-import re
 
 from app.db import get_session
 from app.models import Antibiotic, Patient, Organism, LabResult, User
-from app.services.antibiogram import aggregate, first_isolates, modal_value, organism_names
+from app.services.antibiogram import aggregate, first_isolates, modal_value, organism_name, organism_names
+from app.services.indicators import indicator_summary, organism_resistance, resistance_trends, surveillance_alerts
 from app.services.auth import get_current_user, get_optional_user
 from app.services.surveillance import quality_indicators
 from app.services.stratification import stratify
 
 router = APIRouter(prefix="/dashboard", tags=["Surveillance Dashboard"])
-
-
-class TrendData(BaseModel):
-    year: str
-    esbl_ecoli: int
-    mrsa: int
-    cre: int
 
 
 class AntibiogramData(BaseModel):
@@ -80,57 +73,41 @@ def get_aware(session: Session = Depends(get_session)):
     ]
 
 
-@router.get("/alerts", response_model=list[str])
+def _scoped_labs(session: Session, hospital: Optional[str]) -> list[LabResult]:
+    labs = session.exec(select(LabResult)).all()
+    if hospital:
+        labs = [l for l in labs if l.hospital == hospital]
+    return labs
+
+
+@router.get("/alerts")
 def get_alerts(hospital: Optional[str] = Query(None), session: Session = Depends(get_session)):
-    patients = session.exec(select(Patient)).all()
-    if hospital:
-        patients = [p for p in patients if p.hospital == hospital]
-
-    alerts = []
-    cre_count = sum(1 for p in patients if "CRE" in p.culture_results or "carbapenem-resistant" in p.culture_results.lower())
-    if cre_count > 0:
-        alerts.append(f"Carbapenem resistance in K. pneumoniae detected in {cre_count} patient(s) this quarter — avoid empirical carbapenem monotherapy without culture confirmation.")
-
-    esbl_count = sum(1 for p in patients if "ESBL" in p.culture_results)
-    total_ecoli = sum(1 for p in patients if "E. coli" in p.culture_results)
-    if total_ecoli > 0 and (esbl_count / total_ecoli) > 0.2:
-        alerts.append(f"ESBL E. coli prevalence exceeds 20% ({round(esbl_count/total_ecoli*100)}%) — avoid empirical fluoroquinolones and consider carbapenem-sparing strategies.")
-
-    fail_count = sum(1 for p in patients for t in p.antibiotic_timeline if t.get("outcome") == "fail")
-    if fail_count > 2:
-        alerts.append(f"{fail_count} treatment failures detected this quarter — review antibiotic protocols and consider susceptibility testing before empiric therapy.")
-
-    return alerts if alerts else ["No critical resistance alerts at this time."]
+    """Resistance alerts computed from first isolates (aggregate counts only)."""
+    return surveillance_alerts(_scoped_labs(session, hospital))
 
 
-@router.get("/trends", response_model=list[TrendData])
+@router.get("/indicators")
+def get_indicators(hospital: Optional[str] = Query(None), session: Session = Depends(get_session)):
+    """Headline GLASS-style indicators with numerators and denominators."""
+    return indicator_summary(_scoped_labs(session, hospital))
+
+
+@router.get("/trends")
 def get_trends(hospital: Optional[str] = Query(None), session: Session = Depends(get_session)):
-    patients = session.exec(select(Patient)).all()
-    if hospital:
-        patients = [p for p in patients if p.hospital == hospital]
+    """Yearly indicator values from lab isolates; ``None`` where nothing was tested."""
+    return resistance_trends(_scoped_labs(session, hospital))
 
-    yearly_stats = defaultdict(lambda: {"total": 0, "failures": 0})
-    for patient in patients:
-        for entry in patient.antibiotic_timeline:
-            year_match = re.search(r"(20\d{2})", entry.get("date", ""))
-            if year_match:
-                year = year_match.group(1)
-                yearly_stats[year]["total"] += 1
-                if entry.get("outcome") == "fail":
-                    yearly_stats[year]["failures"] += 1
 
-    trends = []
-    for year in sorted(yearly_stats.keys()):
-        stats = yearly_stats[year]
-        if stats["total"] > 0:
-            base_rate = round((stats["failures"] / stats["total"]) * 100)
-            trends.append(TrendData(
-                year=year,
-                esbl_ecoli=min(base_rate + 10, 95),
-                mrsa=base_rate,
-                cre=max(base_rate - 15, 5),
-            ))
-    return trends
+@router.get("/organism-resistance")
+def get_organism_resistance(hospital: Optional[str] = Query(None), session: Session = Depends(get_session)):
+    """Local %R per organism from first isolates, with isolate counts."""
+    names = organism_names(session)
+    stats = organism_resistance(_scoped_labs(session, hospital))
+    rows = [
+        {"id": oid, "name": organism_name(oid, names), **values}
+        for oid, values in stats.items()
+    ]
+    return sorted(rows, key=lambda r: (-(r["pct_r"] or 0), r["name"]))
 
 
 @router.get("/antibiogram", response_model=AntibiogramData)
@@ -175,7 +152,18 @@ def get_surveillance_quality(
 
 @router.get("/organisms-public", response_model=list)
 def get_organisms_public(session: Session = Depends(get_session)):
-    return session.exec(select(Organism)).all()
+    """Organism reference data plus local resistance from recorded isolates.
+
+    ``resistance_rate`` is a published global estimate kept as reference;
+    ``local`` is computed from this deployment's lab results.
+    """
+    local = organism_resistance(session.exec(select(LabResult)).all())
+    out = []
+    for organism in session.exec(select(Organism)).all():
+        row = organism.model_dump()
+        row["local"] = local.get(organism.id, {"isolates": 0, "tests": 0, "resistant": 0, "pct_r": None})
+        out.append(row)
+    return out
 
 
 @router.get("/antibiotics-public", response_model=list)

@@ -4,7 +4,7 @@ from pydantic import BaseModel
 from groq import Groq
 
 from app.models import User
-from app.services.auth import get_current_user
+from app.services.auth import require_clinical_user
 
 router = APIRouter(prefix="/translate", tags=["Translate"])
 
@@ -23,7 +23,7 @@ class TranslateResponse(BaseModel):
 @router.post("/", response_model=TranslateResponse)
 def translate(
     payload: TranslateRequest,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     text = payload.text.strip()
     if not text:

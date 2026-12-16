@@ -13,10 +13,8 @@ export default function TabLayout() {
         tabBarActiveTintColor: colors.primary,
         tabBarInactiveTintColor: colors.subtext,
         tabBarLabelStyle: { fontSize: 10, fontWeight: "600" },
-        tabBarStyle: {
-          backgroundColor: colors.surface,
-          borderTopColor: colors.border,
-        },
+        // Navigation is drawn once by the app shell (sidebar / bottom bar).
+        tabBarStyle: { display: "none" },
         headerStyle: { backgroundColor: colors.surface },
         headerTintColor: colors.text,
         headerTitleStyle: { fontWeight: "700" },

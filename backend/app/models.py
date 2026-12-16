@@ -99,6 +99,10 @@ class Patient(SQLModel, table=True):
     antibiotic_timeline: List[dict] = Field(default_factory=list, sa_column=Column(JSON))
     entered_by: str = ""
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    # Care episode: ward/unit, admission status and how the episode ended.
+    ward: str = ""
+    status: str = "admitted"  # admitted | discharged | transferred | died
+    outcome_note: str = ""
 
 # --- USER MODEL (AUTH) ---
 class User(SQLModel, table=True):
@@ -112,6 +116,10 @@ class User(SQLModel, table=True):
     specialization: str = ""
     is_active: bool = True
     created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    # Clinical roles are verified by an administrator before they can enter
+    # patient data or join the clinical discussion.
+    approval_status: str = "approved"  # pending | approved | rejected
+    license_number: str = ""
 
 # --- AUDIT LOG MODEL ---
 class AuditLog(SQLModel, table=True):

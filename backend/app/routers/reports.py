@@ -14,7 +14,7 @@ from app.models import Antibiotic, LabResult, Patient, User
 from app.routers.lab import _scope_lab_results
 from app.routers.patients import _scope_to_hospital
 from app.services.antibiogram import aggregate, first_isolates, modal_value, organism_names
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, require_clinical_user
 from app.services.surveillance import quality_indicators
 
 router = APIRouter(prefix="/reports", tags=["Reports"])
@@ -24,7 +24,7 @@ router = APIRouter(prefix="/reports", tags=["Reports"])
 def report_summary(
     hospital: Optional[str] = Query(None),
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     """JSON version of the monthly stewardship report, for the in-app view."""
     now = datetime.now(timezone.utc)
@@ -98,7 +98,7 @@ def report_summary(
 def monthly_report(
     hospital: Optional[str] = Query(None),
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     """Stewardship report, limited to the data the caller may see.
 

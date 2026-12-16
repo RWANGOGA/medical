@@ -12,9 +12,10 @@ import {
   Alert,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useLocalSearchParams } from "expo-router"; // Read pre-filled patient data
+import { useLocalSearchParams } from "expo-router";
+import { Screen } from "../../components/screen";
+import { Callout, PageHeader } from "../../components/ui"; // Read pre-filled patient data
 import { api } from "../../services/api";
 import { Palette } from "../../constants/branding";
 import { useTheme } from "../../context/ThemeContext";
@@ -47,7 +48,6 @@ export default function CDSScreen() {
   const router = useRouter();
   const { colors } = useTheme();
   const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
   // Redirect to login if not authenticated
@@ -67,6 +67,8 @@ export default function CDSScreen() {
     prefill_esbl,
     prefill_carbapenemase,
     prefill_mrsa,
+    prefill_susceptibility,
+    prefill_patient,
   } = useLocalSearchParams();
 
   // 2. Fetch Organisms for the selector
@@ -88,7 +90,7 @@ export default function CDSScreen() {
   const [esbl, setEsbl] = useState(prefill_esbl === "true");
   const [carbapenemase, setCarbapenemase] = useState(prefill_carbapenemase === "true");
   const [mrsa, setMrsa] = useState(prefill_mrsa === "true");
-  const [susceptibilityText, setSusceptibilityText] = useState("");
+  const [susceptibilityText, setSusceptibilityText] = useState((prefill_susceptibility as string) || "");
 
   // 4. Mutation to call the CDS Engine
   const mutation = useMutation({
@@ -129,13 +131,14 @@ export default function CDSScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 40 }}>
-      <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.headerInner}>
-          <Text style={styles.title}>Clinical Decision Support</Text>
-          <Text style={styles.subtitle}>Generate patient-specific protocols</Text>
-        </View>
-      </View>
+    <Screen wide={false}>
+      <PageHeader
+        back={prefill_patient ? `/patient/${prefill_patient}` : undefined}
+        title="Decision support"
+        subtitle={prefill_patient
+          ? "Filled in from the patient record and latest culture. Check each item before generating."
+          : "Choose the pathogen and patient factors to get first-line, alternative and reserve options."}
+      />
 
       <View style={styles.column}>
         {/* Organism Selector */}
@@ -287,8 +290,19 @@ export default function CDSScreen() {
             </View>
           </View>
         )}
+
+        {!result && !mutation.isPending ? (
+          <Callout tone="info" title="How recommendations are made">
+            Options follow Uganda Clinical Guidelines 2023 and WHO AWaRe, adjusted for allergy, pregnancy, renal function, the site of infection and any culture results you enter. Culture results override empirical choices.
+          </Callout>
+        ) : null}
+        <View style={{ marginTop: 16 }}>
+          <Callout tone="warning" title="Clinical judgement required">
+            Decision support does not replace assessment of the patient, the current national guideline or specialist advice.
+          </Callout>
+        </View>
       </View>
-    </ScrollView>
+    </Screen>
   );
 }
 

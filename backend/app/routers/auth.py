@@ -16,7 +16,10 @@ router = APIRouter(prefix="/auth", tags=["Authentication"])
 
 # Self-service accounts may never create administrators. Admins are provisioned
 # by an existing admin (PUT /admin/users/{id}/role) or during deployment.
-SELF_SERVICE_ROLES = {"doctor", "student", "lab_attendant"}
+SELF_SERVICE_ROLES = {"doctor", "nurse", "pharmacist", "lab_attendant", "student"}
+# Students get the learning features straight away; clinical roles see patient
+# data only after an administrator has verified them.
+AUTO_APPROVED_ROLES = {"student"}
 
 
 class RegisterRequest(BaseModel):
@@ -27,6 +30,7 @@ class RegisterRequest(BaseModel):
     role: str = "doctor"
     hospital: str = Field(min_length=2, max_length=120)
     specialization: str = ""
+    license_number: str = Field(default="", max_length=40)
 
 
 class LoginRequest(BaseModel):
@@ -43,6 +47,8 @@ class TokenResponse(BaseModel):
     role: str
     hospital: str
     specialization: str
+    approval_status: str = "approved"
+    email: str = ""
 
 
 def _to_response(user: User, token: str) -> TokenResponse:
@@ -54,6 +60,8 @@ def _to_response(user: User, token: str) -> TokenResponse:
         role=user.role,
         hospital=user.hospital,
         specialization=user.specialization or "",
+        approval_status=user.approval_status or "approved",
+        email=user.email or "",
     )
 
 
@@ -92,6 +100,8 @@ def register(payload: RegisterRequest, session: Session = Depends(get_session)):
         role=role,
         hospital=payload.hospital.strip(),
         specialization=payload.specialization.strip(),
+        license_number=payload.license_number.strip(),
+        approval_status="approved" if role in AUTO_APPROVED_ROLES else "pending",
     )
     session.add(user)
     session.commit()
@@ -130,4 +140,8 @@ def get_me(current_user: User = Depends(get_current_user)):
         "role": current_user.role,
         "hospital": current_user.hospital,
         "specialization": current_user.specialization or "",
+        "email": current_user.email or "",
+        "license_number": current_user.license_number or "",
+        "approval_status": current_user.approval_status or "approved",
+        "created_at": current_user.created_at,
     }

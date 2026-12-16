@@ -1,161 +1,98 @@
-import { useMemo } from "react";
+import React, { useMemo, useState } from "react";
+import { Text, View } from "react-native";
 import { useQuery } from "@tanstack/react-query";
-import { StyleSheet, Text, View, ScrollView, ActivityIndicator, TouchableOpacity } from "react-native";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { api } from "../../services/api";
-import { Palette } from "../../constants/branding";
-import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
-import { Ionicons } from "@expo/vector-icons";
-import { useResponsive } from "../../utils/responsive";
-import { EmptyState } from "../../components/empty-state";
+import { useTheme } from "../../context/ThemeContext";
+import { Screen } from "../../components/screen";
+import { Badge, Button, Card, Chips, EmptyState, ErrorState, Input, LoadingState, PageHeader } from "../../components/ui";
+import { Row } from "../../features/home/ClinicianHome";
+import { navRole } from "../../constants/navigation";
+
+const FILTERS = ["admitted", "discharged", "all"] as const;
+const LABEL: Record<string, string> = { admitted: "Admitted", discharged: "Discharged / transferred", all: "All" };
 
 export default function PatientsScreen() {
-  const { colors } = useTheme();
-  const { isAuthenticated } = useAuth();
-  const insets = useSafeAreaInsets();
   const router = useRouter();
-  const { isTabletOrLarger } = useResponsive();
-  const styles = useMemo(() => makeStyles(colors, isTabletOrLarger), [colors, isTabletOrLarger]);
+  const { colors } = useTheme();
+  const { user } = useAuth();
+  const isLab = navRole(user) === "lab";
+  const [filter, setFilter] = useState<(typeof FILTERS)[number]>("admitted");
+  const [query, setQuery] = useState("");
+  const allowed = ["clinician", "lab", "admin"].includes(navRole(user));
+  const patients = useQuery({ queryKey: ["patients"], queryFn: api.getPatients, enabled: allowed });
+  const reviews = useQuery({ queryKey: ["reviews-due"], queryFn: api.getReviewsDue, enabled: allowed });
 
-  const { data: patients, isLoading } = useQuery({
-    queryKey: ["patients"],
-    queryFn: api.getPatients,
-    enabled: isAuthenticated,
-  });
+  const dueFor = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const r of reviews.data ?? []) {
+      if (m.get(r.patient_id) !== "overdue") m.set(r.patient_id, r.review_state);
+    }
+    return m;
+  }, [reviews.data]);
 
-  if (isLoading) {
-    return (
-      <View style={StyleSheet.flatten([styles.center, { backgroundColor: colors.background }])}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
-  }
+  const list = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return (patients.data ?? [])
+      .filter((p: any) => {
+        const s = p.status ?? "admitted";
+        if (filter === "admitted" && s !== "admitted") return false;
+        if (filter === "discharged" && s === "admitted") return false;
+        if (!q) return true;
+        return [p.name, p.national_id, p.diagnosis, p.ward].some((v) => (v ?? "").toLowerCase().includes(q));
+      })
+      .sort((a: any, b: any) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
+  }, [patients.data, filter, query]);
 
   return (
-    <View style={styles.container}>
-      <View style={StyleSheet.flatten([styles.header, { paddingTop: insets.top + 16 }])}>
-        <View style={{ flex: 1 }}>
-          <Text style={styles.title}>Active Cases</Text>
-          <Text style={styles.subtitle}>Ward surveillance and treatment tracking</Text>
-        </View>
-        <TouchableOpacity
-          style={styles.addBtn}
-          onPress={() => router.push("/add-patient")}
-          accessibilityRole="button"
-          accessibilityLabel="Add new patient"
-        >
-          <Ionicons name="add" size={24} color={colors.onPrimary} />
-        </TouchableOpacity>
+    <Screen refreshing={patients.isFetching} onRefresh={() => { patients.refetch(); reviews.refetch(); }}>
+      <PageHeader
+        title="Patients"
+        subtitle={user?.role === "admin" ? "All facilities" : `${user?.hospital ?? ""} · plus patients you registered elsewhere`}
+        actions={!isLab ? <Button label="Register patient" icon="person-add-outline" onPress={() => router.push("/add-patient")} /> : undefined}
+      />
+      <View style={{ gap: 12, marginBottom: 16 }}>
+        <Input value={query} onChangeText={setQuery} placeholder="Search by name, national ID, diagnosis or ward" accessibilityLabel="Search patients" />
+        <Chips options={FILTERS} value={filter} onChange={setFilter} getLabel={(f) => LABEL[f]} />
       </View>
-
-      <ScrollView style={styles.container} contentContainerStyle={styles.listContent}>
-        {!patients || patients.length === 0 ? (
+      <Card padded={false}>
+        {patients.isLoading ? (
+          <LoadingState label="Loading patients…" />
+        ) : patients.isError ? (
+          <ErrorState onRetry={() => patients.refetch()} />
+        ) : list.length === 0 ? (
           <EmptyState
-            colors={colors}
             icon="people-outline"
-            title="No active cases yet"
-            subtitle="Register a patient to start tracking treatment and resistance."
-            actionLabel="Register patient"
-            onAction={() => router.push("/add-patient")}
+            title={query ? "No matching patients" : filter === "admitted" ? "No admitted patients" : "No patients"}
+            action={!isLab && !query ? <Button size="sm" label="Register patient" icon="add" onPress={() => router.push("/add-patient")} /> : undefined}
           />
         ) : (
-          (patients || []).map((item: any) => (
-            <TouchableOpacity
-              key={String(item.id)}
-              style={StyleSheet.flatten([styles.card, isTabletOrLarger && styles.cardTablet])}
-              onPress={() => router.push(`/patient/${item.id}`)}
-              activeOpacity={0.85}
-            >
-              <View style={styles.cardHeader}>
-                <View style={styles.avatar}>
-                  <Text style={styles.avatarText}>{item.name?.charAt(0) || "?"}</Text>
-                </View>
-                <View style={{ flex: 1 }}>
-                  <Text style={styles.name} numberOfLines={1}>{item.name}</Text>
-                  <Text style={styles.meta}>{item.age}y · {item.sex} · {item.diagnosis}</Text>
-                </View>
-                <Ionicons name="chevron-forward" size={20} color={colors.subtext} />
-              </View>
-              {item.culture_results ? (
-                <View style={styles.cultureBadge}>
-                  <Ionicons name="flask" size={12} color={colors.reserve} />
-                  <Text style={styles.cultureText} numberOfLines={1}>{item.culture_results}</Text>
-                </View>
-              ) : null}
-            </TouchableOpacity>
-          ))
+          list.map((p: any) => {
+            const due = dueFor.get(p.id);
+            const status = p.status ?? "admitted";
+            return (
+              <Row
+                key={p.id}
+                avatar={p.name}
+                title={p.name}
+                meta={[`${p.age}y · ${p.sex}`, p.diagnosis, p.ward, user?.role === "admin" ? p.hospital : null].filter(Boolean).join(" · ")}
+                right={
+                  <View style={{ flexDirection: "row", gap: 6, flexWrap: "wrap", justifyContent: "flex-end" }}>
+                    {due ? <Badge label={due === "overdue" ? "Review overdue" : "Review due"} tone={due === "overdue" ? "danger" : "warning"} icon="timer-outline" /> : null}
+                    {(p.allergies ?? []).length ? <Badge label="Allergy" tone="danger" /> : null}
+                    {status !== "admitted" ? <Badge label={status} /> : null}
+                  </View>
+                }
+                onPress={() => router.push(`/patient/${p.id}`)}
+              />
+            );
+          })
         )}
-      </ScrollView>
-    </View>
+      </Card>
+      {list.length ? (
+        <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 8 }}>{list.length} patient{list.length === 1 ? "" : "s"}</Text>
+      ) : null}
+    </Screen>
   );
-}
-
-function makeStyles(c: Palette, isTabletOrLarger: boolean) {
-  return StyleSheet.create({
-    container: { flex: 1, backgroundColor: c.background },
-    header: {
-      flexDirection: "row",
-      alignItems: "center",
-      backgroundColor: c.surface,
-      paddingHorizontal: isTabletOrLarger ? 32 : 20,
-      paddingBottom: 16,
-      borderBottomWidth: 1,
-      borderBottomColor: c.border,
-    },
-    title: { fontSize: isTabletOrLarger ? 28 : 22, fontWeight: "800", color: c.text },
-    subtitle: { color: c.subtext, marginTop: 4, fontSize: isTabletOrLarger ? 15 : 13 },
-    addBtn: {
-      width: 48,
-      height: 48,
-      borderRadius: 24,
-      backgroundColor: c.primary,
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    center: { flex: 1, justifyContent: "center", alignItems: "center" },
-    listContent: {
-      padding: isTabletOrLarger ? 24 : 20,
-      gap: 12,
-    },
-    columnWrapper: {
-      gap: 12,
-    },
-    card: {
-      backgroundColor: c.surface,
-      padding: 16,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: c.border,
-      minHeight: 80,
-    },
-    cardTablet: {
-      flex: 1,
-    },
-    cardHeader: { flexDirection: "row", alignItems: "center" },
-    avatar: {
-      width: 44,
-      height: 44,
-      borderRadius: 22,
-      backgroundColor: c.primarySoft,
-      justifyContent: "center",
-      alignItems: "center",
-      marginRight: 12,
-    },
-    avatarText: { color: c.primary, fontWeight: "800", fontSize: 18 },
-    name: { fontSize: 16, fontWeight: "700", color: c.text },
-    meta: { fontSize: 13, color: c.subtext, marginTop: 2 },
-    cultureBadge: {
-      flexDirection: "row",
-      alignItems: "center",
-      backgroundColor: c.dangerSoft,
-      paddingHorizontal: 10,
-      paddingVertical: 6,
-      borderRadius: 8,
-      marginTop: 12,
-      alignSelf: "flex-start",
-    },
-    cultureText: { color: c.reserve, fontWeight: "600", fontSize: 12, marginLeft: 6 },
-  });
 }

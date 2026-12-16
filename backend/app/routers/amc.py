@@ -11,7 +11,7 @@ from sqlmodel import Session, select, or_
 from app.db import get_session
 from app.models import Antibiotic, AntibioticUse, HospitalActivity, Patient, User
 from app.services.amc import summarise
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, require_clinical_user
 
 router = APIRouter(prefix="/amc", tags=["Antimicrobial Consumption"])
 
@@ -71,7 +71,7 @@ def _month(value: str) -> bool:
 def record_use(
     payload: UseCreate,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     drug = session.get(Antibiotic, payload.antibiotic_id)
     if not drug:
@@ -133,7 +133,7 @@ def record_use(
 def list_use(
     limit: int = 50,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     stmt = _scope_uses(
         select(AntibioticUse).order_by(AntibioticUse.id.desc()), current_user
@@ -145,7 +145,7 @@ def list_use(
 def record_activity(
     payload: ActivityCreate,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     """Upsert the monthly patient-day denominator for a facility."""
     hospital = payload.hospital.strip()
@@ -185,7 +185,7 @@ def record_activity(
 @router.get("/activity")
 def list_activity(
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     stmt = select(HospitalActivity)
     if current_user.role != "admin":

@@ -1,18 +1,17 @@
 import { useEffect, useMemo, useState } from "react";
 import {
-  View, Text, StyleSheet, ScrollView, TextInput,
+  View, Text, StyleSheet, TextInput,
   TouchableOpacity, Alert, ActivityIndicator,
 } from "react-native";
-import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { useLocalSearchParams, useRouter } from "expo-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import { Palette } from "../constants/branding";
 import { UGANDA_LAB_SPECIMENS } from "../constants/uganda";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
-import { NavigationBar } from "../components/navigation-bar";
-import { AppFooter } from "../components/footer";
+import { Screen } from "../components/screen";
+import { Badge, PageHeader } from "../components/ui";
 
 const SIR = ["S", "I", "R"];
 
@@ -30,7 +29,6 @@ export default function AddLabResultScreen() {
   const router = useRouter();
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const queryClient = useQueryClient();
 
@@ -59,9 +57,27 @@ export default function AddLabResultScreen() {
     return names.length ? names : FALLBACK_DRUGS;
   }, [antibiotics]);
 
-  const [organismId, setOrganismId] = useState("ecoli");
-  const [specimen, setSpecimen] = useState("Urine");
-  const [patientName, setPatientName] = useState("");
+  // No pre-selected organism or specimen: a default that is silently saved
+  // would corrupt the antibiogram.
+  const params = useLocalSearchParams<{ patientId?: string; patientName?: string }>();
+  const [organismId, setOrganismId] = useState("");
+  const [specimen, setSpecimen] = useState("");
+  const [patientName, setPatientName] = useState(params.patientName ?? "");
+  const [patientId, setPatientId] = useState<number | null>(params.patientId ? Number(params.patientId) : null);
+  const [collectionDate, setCollectionDate] = useState(new Date().toISOString().slice(0, 10));
+  const { data: patients } = useQuery({ queryKey: ["patients"], queryFn: api.getPatients, enabled: isAuthenticated });
+  const patientMatches = useMemo(() => {
+    const q = patientName.trim().toLowerCase();
+    if (patientId || q.length < 2) return [];
+    return (patients ?? []).filter((p: any) => p.name.toLowerCase().includes(q)).slice(0, 5);
+  }, [patients, patientName, patientId]);
+  const pickPatient = (p: any) => {
+    setPatientId(p.id);
+    setPatientName(p.name);
+    if (p.age) setAge(String(p.age));
+    if (p.sex) setSex(p.sex === "Male" ? "M" : p.sex === "Female" ? "F" : p.sex);
+    if (p.ward) setUnit(p.ward);
+  };
   const [hospital, setHospital] = useState("");
   const [infectionOrigin, setInfectionOrigin] = useState("unknown");
   const [astStandard, setAstStandard] = useState("");
@@ -101,10 +117,20 @@ export default function AddLabResultScreen() {
       Alert.alert("Missing Data", "Select the organism that was isolated.");
       return;
     }
+    if (!specimen) {
+      Alert.alert("Missing Data", "Select the specimen type.");
+      return;
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(collectionDate)) {
+      Alert.alert("Check the date", "Enter the collection date as YYYY-MM-DD.");
+      return;
+    }
     setLoading(true);
     try {
       const saved: any = await api.addLabResult({
         patient_name: patientName,
+        patient_id: patientId ?? undefined,
+        collection_date: collectionDate,
         organism_id: organismId,
         specimen,
         hospital: hospital || user?.hospital || "",
@@ -121,7 +147,14 @@ export default function AddLabResultScreen() {
         saved?.is_first_isolate === false
           ? "This repeat isolate is kept for the patient record but excluded from resistance percentages (WHO GLASS first-isolate rule)."
           : "The antibiogram has been updated.";
-      Alert.alert(title, message, [{ text: "OK", onPress: () => router.back() }]);
+      queryClient.invalidateQueries({ queryKey: ["patient-record"] });
+      queryClient.invalidateQueries({ queryKey: ["recent-labs"] });
+      queryClient.invalidateQueries({ queryKey: ["indicators"] });
+      queryClient.invalidateQueries({ queryKey: ["alerts"] });
+      Alert.alert(title, message, [{
+        text: "OK",
+        onPress: () => (patientId ? router.replace(`/patient/${patientId}`) : router.back()),
+      }]);
     } catch (e: any) {
       Alert.alert("Error", e.message || "Failed to save lab result.");
     } finally {
@@ -139,14 +172,9 @@ export default function AddLabResultScreen() {
   }
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ padding: 20, paddingBottom: 40, paddingTop: insets.top + 16 }}>
-      {/* Navigation buttons — appear on every page */}
-      <NavigationBar colors={colors} />
-      <View style={styles.column}>
-        <View style={styles.header}>
-          <Text style={styles.title}>Enter Lab Result</Text>
-          <Text style={styles.subtitle}>Culture and susceptibility — updates the antibiogram</Text>
-        </View>
+    <Screen wide={false} keyboardAvoid>
+      <PageHeader back title="Enter lab result" subtitle="Culture and susceptibility. Saved results update the antibiogram and the patient record." />
+      <View>
 
         <View style={styles.section}>
           <Text style={styles.sectionTitle}>Organism</Text>
@@ -182,10 +210,30 @@ export default function AddLabResultScreen() {
         </View>
 
         <View style={styles.section}>
-          <Text style={styles.sectionTitle}>Patient (optional)</Text>
-          <TextInput style={styles.input} value={patientName} onChangeText={setPatientName} placeholder="Patient name" placeholderTextColor={colors.subtext} />
+          <Text style={styles.sectionTitle}>Patient</Text>
+          {patientId ? (
+            <View style={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
+              <Badge label={`Linked: ${patientName}`} tone="success" icon="link" />
+              <Text style={{ color: colors.primary, fontWeight: "600", fontSize: 13 }} onPress={() => { setPatientId(null); setPatientName(""); }}>Change</Text>
+            </View>
+          ) : (
+            <>
+              <TextInput style={styles.input} value={patientName} onChangeText={setPatientName} placeholder="Search registered patients by name" placeholderTextColor={colors.subtext} />
+              {patientMatches.length ? (
+                <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 8 }}>
+                  {patientMatches.map((p: any) => (
+                    <TouchableOpacity key={p.id} onPress={() => pickPatient(p)}>
+                      <Badge label={`${p.name} · ${p.age}y ${p.sex}`} tone="primary" />
+                    </TouchableOpacity>
+                  ))}
+                </View>
+              ) : null}
+            </>
+          )}
+          <Text style={[styles.sectionTitle, { marginTop: 14 }]}>Collection date</Text>
+          <TextInput style={styles.input} value={collectionDate} onChangeText={setCollectionDate} placeholder="YYYY-MM-DD" placeholderTextColor={colors.subtext} />
           <TextInput style={[styles.input, { marginTop: 10 }]} value={hospital} onChangeText={setHospital} placeholder="Hospital (defaults to yours)" placeholderTextColor={colors.subtext} />
-          <Text style={styles.hint}>A patient name enables the WHO GLASS rule: repeat cultures from the same episode are not counted twice in resistance rates.</Text>
+          <Text style={styles.hint}>Link the result to a registered patient so it appears on their record. Repeat cultures from the same episode are then not counted twice (WHO GLASS).</Text>
         </View>
 
         <View style={styles.section}>
@@ -293,9 +341,7 @@ export default function AddLabResultScreen() {
         </TouchableOpacity>
       </View>
 
-      {/* Footer with app features — appears on every page */}
-      <AppFooter colors={colors} />
-    </ScrollView>
+    </Screen>
   );
 }
 

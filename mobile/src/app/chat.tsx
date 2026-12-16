@@ -666,7 +666,7 @@ export default function ChatScreen() {
 
   return (
     <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === "ios" ? "padding" : undefined}>
-      <View style={[styles.header, { paddingTop: insets.top + 12 }]}>
+      <View style={[styles.header, { paddingTop: 12 }]}>
         <TouchableOpacity onPress={() => router.back()} style={styles.headerBtn}>
           <Ionicons name="arrow-back" size={20} color={colors.text} />
         </TouchableOpacity>
@@ -730,7 +730,7 @@ export default function ChatScreen() {
             </View>
             <Text style={styles.introTitle}>Clinical Discussion</Text>
             <Text style={styles.introDesc}>
-              This is the start of the clinical channel. Any team member can join and read this channel.
+              This is the start of the clinical channel for {user?.hospital || "your facility"}. Only verified clinical staff at your facility can read and post here. Do not share patient identifiers you do not need.
             </Text>
           </View>
         }

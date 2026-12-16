@@ -1,12 +1,12 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select, or_
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import Optional, List
 from datetime import datetime
 
 from app.db import get_session
 from app.models import Patient, User
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, require_clinical_user
 
 router = APIRouter(prefix="/patients", tags=["Patients"])
 
@@ -48,20 +48,22 @@ def _require_patient_access(patient: Patient, current_user: User) -> None:
 # ============================================================
 
 class PatientCreate(BaseModel):
-    name: str
+    name: str = Field(min_length=2, max_length=120)
     national_id: Optional[str] = ""
     hospital: Optional[str] = ""
-    age: int
+    age: int = Field(ge=0, le=120)
     sex: str = "M"
     weight_kg: Optional[float] = None
     pregnancy_status: Optional[str] = "Not pregnant"
     allergies: List[str] = []
     renal_function: Optional[str] = "Normal"
     liver_function: Optional[str] = "Normal"
+    immunocompromised: bool = False
     diagnosis: str
     infection_site: Optional[str] = ""
     culture_results: Optional[str] = ""
     antibiotic_timeline: List[dict] = []
+    ward: Optional[str] = ""
 
 
 class PatientUpdate(BaseModel):
@@ -80,6 +82,9 @@ class PatientUpdate(BaseModel):
     infection_site: Optional[str] = None
     culture_results: Optional[str] = None
     antibiotic_timeline: Optional[List[dict]] = None
+    ward: Optional[str] = None
+    status: Optional[str] = None
+    outcome_note: Optional[str] = None
 
 
 class DuplicateCheckRequest(BaseModel):
@@ -112,7 +117,7 @@ class DuplicateCheckResponse(BaseModel):
 @router.get("/", response_model=List[Patient])
 def list_patients(
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     """List patients for the current hospital, most recently added first."""
     stmt = _scope_to_hospital(select(Patient).order_by(Patient.id.desc()), current_user)
@@ -123,7 +128,7 @@ def list_patients(
 def get_patient(
     patient_id: int,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     patient = session.get(Patient, patient_id)
     if not patient:
@@ -136,7 +141,7 @@ def get_patient(
 def create_patient(
     payload: PatientCreate,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     # Default to the clinician's hospital, but allow an explicit site for
     # cross-site referrals and retrospective surveillance entry.
@@ -153,6 +158,8 @@ def create_patient(
         allergies=payload.allergies,
         renal_function=payload.renal_function,
         liver_function=payload.liver_function,
+        immunocompromised=payload.immunocompromised,
+        ward=payload.ward or "",
         diagnosis=payload.diagnosis,
         infection_site=payload.infection_site or "",
         culture_results=payload.culture_results or "",
@@ -170,7 +177,7 @@ def update_patient(
     patient_id: int,
     payload: PatientUpdate,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     patient = session.get(Patient, patient_id)
     if not patient:
@@ -192,7 +199,7 @@ def update_patient(
 def check_duplicate(
     payload: DuplicateCheckRequest,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     name = (payload.name or "").strip().lower()
     if not name:
@@ -264,7 +271,7 @@ def check_duplicate(
 def delete_patient(
     patient_id: int,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     patient = session.get(Patient, patient_id)
     if not patient:

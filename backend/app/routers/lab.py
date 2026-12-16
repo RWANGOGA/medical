@@ -7,8 +7,8 @@ from sqlmodel import Session, select, or_
 
 from app.db import get_session
 from app.models import LabResult, Patient, User
-from app.routers.patients import _scope_to_hospital
-from app.services.auth import get_current_user
+from app.routers.patients import _has_patient_access, _scope_to_hospital
+from app.services.auth import get_current_user, require_clinical_user
 from app.services.surveillance import (
     ORIGINS,
     ORIGIN_LABELS,
@@ -59,7 +59,7 @@ def _scope_lab_results(stmt, current_user: User):
 def create_lab_result(
     payload: LabResultCreate,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     # Default to the caller's hospital, but respect an explicit site.
     hospital = payload.hospital or current_user.hospital or ""
@@ -76,6 +76,8 @@ def create_lab_result(
     linked_patient = session.get(Patient, linked_patient_id) if linked_patient_id else None
     if linked_patient_id and linked_patient is None:
         linked_patient_id = None
+    if linked_patient is not None and not _has_patient_access(linked_patient, current_user):
+        raise HTTPException(status_code=403, detail="You do not have access to this patient.")
     if not linked_patient_id and payload.patient_name:
         existing = session.exec(
             _scope_to_hospital(
@@ -87,19 +89,8 @@ def create_lab_result(
         ).first()
         if existing:
             linked_patient_id = existing.id
-        else:
-            # Create a minimal patient record so it appears in recent patients
-            new_patient = Patient(
-                name=payload.patient_name.strip(),
-                hospital=hospital,
-                age=payload.age or 0,
-                sex=payload.sex.strip() or "Unknown",
-                diagnosis="Pending diagnosis",
-                entered_by=current_user.username,
-            )
-            session.add(new_patient)
-            session.flush()  # Get the ID without committing
-            linked_patient_id = new_patient.id
+        # No match: keep the name on the isolate only. Auto-creating a
+        # patient with unknown age and diagnosis polluted the patient list.
 
     # GLASS / EARS-Net stratification: inherit demographics from the linked
     # patient when the submitter did not provide them on the isolate itself.
@@ -150,7 +141,7 @@ def create_lab_result(
 def list_lab_results(
     limit: int = 50,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     stmt = _scope_lab_results(
         select(LabResult).order_by(LabResult.id.desc()), current_user
@@ -162,7 +153,7 @@ def list_lab_results(
 def get_recent_results(
     limit: int = 10,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     """Get recent lab results with patient info for the home page."""
     stmt = _scope_lab_results(

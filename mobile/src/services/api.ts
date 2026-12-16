@@ -304,6 +304,82 @@ export async function flushPendingMutations(): Promise<{ synced: number; failed:
   return { synced, failed };
 }
 
+export interface SurveillanceAlert {
+  level: "critical" | "high";
+  indicator: string;
+  title: string;
+  message: string;
+}
+
+export interface Indicator {
+  label: string;
+  pct: number | null;
+  resistant: number;
+  tested: number;
+}
+
+export interface OrganismResistance {
+  id: string;
+  name: string;
+  isolates: number;
+  tests: number;
+  resistant: number;
+  pct_r: number | null;
+}
+
+export interface Course {
+  id?: string;
+  drug: string;
+  dose?: string;
+  route?: string;
+  frequency?: string;
+  indication?: string;
+  therapy_type?: string;
+  start_date?: string;
+  end_date?: string;
+  planned_days?: number | null;
+  status?: string;
+  stop_reason?: string;
+  outcome?: string;
+  prescribed_by?: string;
+  reviews?: { at: string; by: string; decision: string; note: string; new_drug?: string }[];
+  review_state?: "none" | "due" | "overdue" | "done";
+  days_on_therapy?: number | null;
+  aware?: string;
+  mismatch?: boolean;
+  legacy?: boolean;
+  /** legacy entries */
+  date?: string;
+  note?: string;
+}
+
+export interface PatientRecord {
+  patient: any;
+  labs: {
+    id: number;
+    organism_id: string;
+    organism: string;
+    specimen: string;
+    collection_date: string;
+    susceptibility: Record<string, string>;
+    is_first_isolate: boolean;
+    infection_origin: string;
+    unit: string;
+  }[];
+  courses: Course[];
+  summary: { active_courses: number; reviews_due: number; mismatches: number; isolates: number };
+}
+
+export interface ReviewDue {
+  patient_id: number;
+  patient_name: string;
+  ward: string;
+  course_id: string;
+  drug: string;
+  start_date: string;
+  review_state: "due" | "overdue";
+}
+
 export const api = {
   // Core Data
   getOrganisms: () => request<any[]>("/organisms/"),
@@ -336,7 +412,23 @@ export const api = {
   getDashboardAware: (hospital?: string) =>
     request<any[]>(`/dashboard/aware${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`),
   getDashboardAlerts: (hospital?: string) =>
-    request<string[]>(`/dashboard/alerts${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`),
+    request<SurveillanceAlert[]>(`/dashboard/alerts${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`),
+  getIndicators: (hospital?: string) =>
+    request<Record<string, Indicator>>(`/dashboard/indicators${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`),
+  getOrganismResistance: (hospital?: string) =>
+    request<OrganismResistance[]>(`/dashboard/organism-resistance${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`),
+
+  // Patient care record
+  getPatientRecord: (id: string | number) => request<PatientRecord>(`/patients/${id}/record`),
+  startCourse: (id: string | number, payload: any) =>
+    request<any>(`/patients/${id}/courses`, { method: "POST", body: JSON.stringify(payload) }),
+  reviewCourse: (id: string | number, courseId: string, payload: any) =>
+    request<any>(`/patients/${id}/courses/${courseId}/review`, { method: "POST", body: JSON.stringify(payload) }),
+  stopCourse: (id: string | number, courseId: string, payload: any) =>
+    request<any>(`/patients/${id}/courses/${courseId}/stop`, { method: "POST", body: JSON.stringify(payload) }),
+  updateEpisode: (id: string | number, payload: { status: string; outcome_note?: string }) =>
+    request<any>(`/patients/${id}/episode`, { method: "PUT", body: JSON.stringify(payload) }),
+  getReviewsDue: () => request<ReviewDue[]>("/patients/reviews/due"),
 
   // Feature 4: Audit log
   getAuditLogs: (limit = 100) => request<any[]>(`/audit/?limit=${limit}`),
@@ -344,6 +436,19 @@ export const api = {
   // Feature 5: Report export (public endpoint)
   reportUrl: (hospital?: string) =>
     `${BASE_URL}/reports/monthly${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`,
+  /** Authenticated CSV download (web): the report is not a public file. */
+  downloadReportCsv: async (hospital?: string) => {
+    const token = await getStoredToken();
+    const res = await fetch(api.reportUrl(hospital), { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    if (!res.ok) throw new ApiError("Could not download the report", res.status);
+    const blob = await res.blob();
+    if (typeof document === "undefined") throw new ApiError("Download is available on the web app", 400);
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(blob);
+    a.download = `steward-amr-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(a.href);
+  },
   getReportSummary: (hospital?: string) =>
     request<any>(`/reports/summary${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`),
   // AI Assistant
@@ -426,6 +531,12 @@ getAntibiogramStats: (hospital?: string) =>
       method: "PUT",
       body: JSON.stringify({ reason }),
     }),
+  approveStaff: (userId: number) =>
+    request<any>(`/admin/doctors/${userId}/approve`, { method: "PUT" }),
+  rejectStaff: (userId: number) =>
+    request<any>(`/admin/doctors/${userId}/reject`, { method: "PUT" }),
+  getAdminStaff: (status?: string, search?: string) =>
+    request<any>(`/admin/doctors?limit=100${status ? `&status=${status}` : ""}${search ? `&search=${encodeURIComponent(search)}` : ""}`),
   activateDoctor: (doctorId: number) =>
     request<any>(`/admin/doctors/${doctorId}/activate`, { method: "PUT" }),
   deleteAdminDoctor: (doctorId: number) =>

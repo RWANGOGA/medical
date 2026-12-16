@@ -1,419 +1,215 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState, useMemo } from "react";
-import { View, Text, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, Linking } from "react-native";
+import React, { useEffect, useState } from "react";
+import { Platform, Pressable, StyleSheet, Text, TextInput, View } from "react-native";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
-import { api } from "../../services/api";
-import { Palette } from "../../constants/branding";
-import { downloadApk, openInstallHelp } from "../../constants/downloads";
-import { useAssistant } from "../../context/AssistantContext";
-import { NavigationBar } from "../../components/navigation-bar";
-import { AppFooter } from "../../components/footer";
-import { HospitalFilter } from "./components/HospitalFilter";
-import { AntibioticCard } from "./components/AntibioticCard";
-import { useI18n } from "../../context/I18nContext";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useTheme } from "../../context/ThemeContext";
+import { useAuth } from "../../context/AuthContext";
+import { Screen } from "../../components/screen";
+import { Badge, Button, Callout, Card, Grid, PageHeader, Section } from "../../components/ui";
+import { AlertList, HospitalPicker, IndicatorTiles } from "../surveillance/widgets";
+import { UGANDA_PRIORITY_PATHOGENS } from "../../constants/uganda";
+import { downloadApk } from "../../constants/downloads";
 import { useResponsive } from "../../utils/responsive";
-import { UgandaContext } from "./components/UgandaContext";
+import { navRole } from "../../constants/navigation";
 
-const ALL_HOSPITALS = "All Hospitals";
+const INSTALL_DISMISSED = "steward:install-banner:dismissed";
 
-interface PublicHomeProps {
-  colors: Palette;
-}
-
-export function PublicHome({ colors }: PublicHomeProps) {
-  const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { openAssistant } = useAssistant();
-  const { t } = useI18n();
+/** Phone-web only, dismissible once: replaces the old modal shown on every page. */
+function InstallBanner() {
   const { isPhone } = useResponsive();
-  const [hospital, setHospital] = useState(ALL_HOSPITALS);
-  const activeHospital = hospital === ALL_HOSPITALS ? undefined : hospital;
-
-  const { data: alerts, isLoading: alertsLoading } = useQuery({
-    queryKey: ["alerts", hospital],
-    queryFn: () => api.getDashboardAlerts(activeHospital),
-  });
-
-  const { data: aware, isLoading: awareLoading } = useQuery({
-    queryKey: ["aware", hospital],
-    queryFn: () => api.getDashboardAware(activeHospital),
-  });
-
-  const { data: antibiotics, isLoading: antibioticsLoading } = useQuery({
-    queryKey: ["antibiotics-public"],
-    queryFn: api.getAntibioticsPublic,
-  });
-
-  const { data: hospitals } = useQuery({
-    queryKey: ["hospitals"],
-    queryFn: () => api.getHospitals(),
-  });
-
-  const getAwareColor = (cat: string) => {
-    if (cat === "Access") return colors.access;
-    if (cat === "Watch") return colors.watch;
-    return colors.reserve;
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (Platform.OS !== "web" || !isPhone) return;
+    AsyncStorage.getItem(INSTALL_DISMISSED).then((v) => setShow(!v)).catch(() => undefined);
+  }, [isPhone]);
+  if (!show) return null;
+  const dismiss = () => {
+    setShow(false);
+    AsyncStorage.setItem(INSTALL_DISMISSED, "1").catch(() => undefined);
   };
-
-  const frequentAntibiotics = antibiotics?.slice(0, 4) || [];
-  const hasCriticalAlert = alerts && alerts.length > 0 && alerts[0] !== "No critical resistance alerts at this time.";
-  const hospitalCount = hospitals?.length ?? 0;
-  const antibioticCount = (antibiotics as any[])?.length ?? 0;
-
-  const quickActions = [
-    { icon: "search", label: t("nav.search"), sub: "Organisms & drugs", color: colors.primary, onPress: () => router.push("/(tabs)/search") },
-    { icon: "pulse", label: t("nav.resistance"), sub: "Antibiogram", color: colors.reserve, onPress: () => router.push("/(tabs)/resistance") },
-    { icon: "analytics", label: t("nav.consumption"), sub: "AMC / DDD", color: colors.watch, onPress: () => router.push("/consumption") },
-    { icon: "book", label: t("nav.guidelines"), sub: "UGG 2023", color: colors.access, onPress: () => router.push("/guidelines") },
-    { icon: "newspaper", label: t("nav.publications"), sub: "Research library", color: colors.primary, onPress: () => router.push("/(tabs)/publications") },
-    { icon: "chatbubble-ellipses", label: t("home.assistant"), sub: "Clinical AI", color: colors.primary, onPress: openAssistant },
-  ];
-
-  const styles = makeStyles(colors);
-
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 120 }}>
-      {/* Hero */}
-      <View style={[styles.hero, { paddingTop: insets.top + 20 }]}>
-        <View style={styles.heroTop}>
-          <View style={styles.heroBadge}>
-            <Ionicons name="shield-checkmark" size={14} color={colors.onPrimary} />
-            <Text style={styles.heroBadgeText}>{t("app.badge")}</Text>
-          </View>
-          <TouchableOpacity
-            style={styles.heroIconBtn}
-            onPress={() => router.push("/login")}
-            accessibilityRole="button"
-            accessibilityLabel="Sign in"
-          >
-            <Ionicons name="log-in-outline" size={18} color={colors.onPrimary} />
-          </TouchableOpacity>
-        </View>
-
-        <Text style={styles.heroTitle}>Steward AMR</Text>
-        <Text style={styles.heroSub}>
-          {t("app.tagline")}
-        </Text>
-
-        <View style={styles.heroSearch}>
-          <Ionicons name="search" size={18} color={colors.primary} />
-          <TouchableOpacity
-            style={{ flex: 1 }}
-            onPress={() => router.push("/(tabs)/search")}
-            accessibilityRole="button"
-            accessibilityLabel="Search organism or antibiotic"
-          >
-            <Text style={styles.heroSearchText}>{t("common.searchPlaceholder")}</Text>
-          </TouchableOpacity>
-        </View>
-
-        <View style={styles.heroCtas}>
-          <TouchableOpacity style={styles.heroCtaPrimary} onPress={downloadApk} accessibilityRole="button">
-            <Ionicons name="download" size={16} color={colors.onPrimary} />
-            <Text style={styles.heroCtaPrimaryText}>{t("common.getTheApp")}</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.heroCtaSecondary} onPress={openInstallHelp} accessibilityRole="button">
-            <Ionicons name="help-circle-outline" size={16} color={colors.onPrimary} />
-            <Text style={styles.heroCtaSecondaryText}>{t("common.installHelp")}</Text>
-          </TouchableOpacity>
-        </View>
-
-        {/* Stats strip */}
-        <View style={[styles.statsStrip, isPhone && { flexWrap: "wrap", gap: 6 }]}>
-          <View style={[styles.stat, isPhone && { minWidth: "45%" }]}>
-            <Text style={styles.statNum}>{hospitalCount || "—"}</Text>
-            <Text style={styles.statLabel}>{t("home.hospitals")}</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={[styles.stat, isPhone && { minWidth: "45%" }]}>
-            <Text style={styles.statNum}>{antibioticCount || "—"}</Text>
-            <Text style={styles.statLabel}>{t("home.antibiotics")}</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={[styles.stat, isPhone && { minWidth: "45%" }]}>
-            <Text style={styles.statNum}>WHO</Text>
-            <Text style={styles.statLabel}>GLASS · AWaRe</Text>
-          </View>
-          <View style={styles.statDivider} />
-          <View style={[styles.stat, isPhone && { minWidth: "45%" }]}>
-            <Text style={styles.statNum}>Offline</Text>
-            <Text style={styles.statLabel}>{t("home.offlineReady")}</Text>
-          </View>
-        </View>
-      </View>
-
-      {/* Navigation buttons — available on every page */}
-      <NavigationBar colors={colors} />
-
-      {/* Critical alert banner */}
-      {alertsLoading ? null : hasCriticalAlert ? (
-        <View style={styles.alertBanner}>
-          <Ionicons name="warning" size={18} color={colors.onPrimary} />
-          <Text style={styles.alertBannerText} numberOfLines={2}>{alerts![0]}</Text>
-          <TouchableOpacity onPress={() => router.push("/(tabs)/resistance")}>
-            <Text style={styles.alertBannerLink}>View →</Text>
-          </TouchableOpacity>
-        </View>
-      ) : null}
-
-      <View style={styles.content}>
-        {/* Hospital filter */}
-        <HospitalFilter value={hospital} onChange={setHospital} colors={colors} isAuthenticated={false} />
-
-        {/* Quick actions grid */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>{t("home.quickAccess")}</Text>
-          <View style={styles.actionGrid}>
-            {quickActions.map((a) => (
-              <TouchableOpacity
-                key={a.label}
-                style={styles.actionTile}
-                onPress={a.onPress}
-                accessibilityRole="button"
-                accessibilityLabel={a.label}
-              >
-                <View style={[styles.actionIcon, { backgroundColor: a.color + "18" }]}>
-                  <Ionicons name={a.icon as any} size={22} color={a.color} />
-                </View>
-                <Text style={styles.actionLabel}>{a.label}</Text>
-                <Text style={styles.actionSub}>{a.sub}</Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {/* WHO AWaRe summary */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>
-            {t("home.aware")}{activeHospital ? ` — ${activeHospital}` : ""}
+    <View style={{ marginBottom: 16 }}>
+      <Callout
+        tone="info"
+        icon="phone-portrait-outline"
+        title="Use Steward AMR as an app"
+        action={
+          <Pressable onPress={dismiss} accessibilityLabel="Dismiss" hitSlop={10}>
+            <Ionicons name="close" size={18} color="#64748B" />
+          </Pressable>
+        }
+      >
+        <Text style={{ fontSize: 13, lineHeight: 19, color: "#334155" }}>
+          Download the Android app for offline use on the ward.{" "}
+          <Text style={{ fontWeight: "700", color: "#0369A1" }} onPress={() => { downloadApk().catch(() => undefined); dismiss(); }}>
+            Download APK
           </Text>
-          <View style={styles.card}>
-            {awareLoading ? (
-              <View style={styles.loadingRow}>
-                <ActivityIndicator color={colors.primary} />
-              </View>
-            ) : aware && aware.length > 0 ? (
-              <View style={styles.awareRow}>
-                {aware.map((item: { cat: string; count: number }) => (
-                  <View key={item.cat} style={styles.awareItem}>
-                    <Text style={[styles.awareCount, { color: getAwareColor(item.cat) }]}>{item.count}</Text>
-                    <Text style={styles.awareLabel}>{item.cat}</Text>
-                  </View>
-                ))}
-              </View>
-            ) : (
-              <Text style={styles.emptyText}>No antibiotic data available.</Text>
-            )}
-          </View>
-        </View>
-
-        {/* Uganda clinical context */}
-        <UgandaContext colors={colors} />
-
-        {/* Frequently used antibiotics */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>{t("home.frequentAntibiotics")}</Text>
-          <Text style={styles.sectionHint}>{t("home.tapForSummary")}</Text>
-
-          {antibioticsLoading ? (
-            <View style={styles.loadingRow}>
-              <ActivityIndicator size="small" color={colors.primary} />
-              <Text style={styles.loadingText}>Loading antibiotics…</Text>
-            </View>
-          ) : frequentAntibiotics.length > 0 ? (
-            <>
-              {frequentAntibiotics.map((abx: any) => (
-                <AntibioticCard key={abx.id} abx={abx} awareColor={getAwareColor} colors={colors} />
-              ))}
-              {antibiotics && antibiotics.length > 4 && (
-                <TouchableOpacity
-                  style={styles.viewAllButton}
-                  onPress={() => router.push("/(tabs)/search")}
-                >
-                  <Text style={styles.viewAllText}>{t("home.viewAll")} {antibiotics.length} antibiotics →</Text>
-                </TouchableOpacity>
-              )}
-            </>
-          ) : (
-            <Text style={styles.emptyText}>No antibiotic data available.</Text>
-          )}
-        </View>
-
-        {/* Trust / standards */}
-        <View style={styles.trustRow}>
-          <View style={styles.trustChip}><Text style={styles.trustText}>WHO GLASS</Text></View>
-          <View style={styles.trustChip}><Text style={styles.trustText}>WHONET</Text></View>
-          <View style={styles.trustChip}><Text style={styles.trustText}>EARS-Net</Text></View>
-          <View style={styles.trustChip}><Text style={styles.trustText}>UCG 2023</Text></View>
-          <View style={styles.trustChip}><Text style={styles.trustText}>AWaRe</Text></View>
-        </View>
-
-        {/* CTA: clinical assistant */}
-        <TouchableOpacity style={styles.ctaCard} onPress={openAssistant} accessibilityRole="button">
-          <View style={[styles.ctaIcon, { backgroundColor: colors.primary + "18" }]}>
-            <Ionicons name="pulse" size={20} color={colors.primary} />
-          </View>
-          <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text style={styles.ctaTitle}>{t("home.assistant")}</Text>
-            <Text style={styles.ctaSub}>{t("home.assistantSub")}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
-        </TouchableOpacity>
-
-        {/* CTA: publications */}
-        <TouchableOpacity
-          style={styles.ctaCard}
-          onPress={() => router.push("/(tabs)/publications")}
-          accessibilityRole="button"
-        >
-          <View style={[styles.ctaIcon, { backgroundColor: colors.primary + "18" }]}>
-            <Ionicons name="newspaper" size={20} color={colors.primary} />
-          </View>
-          <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text style={styles.ctaTitle}>{t("home.research")}</Text>
-            <Text style={styles.ctaSub}>{t("home.researchSub")}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
-        </TouchableOpacity>
-
-        {/* CTA: professional login */}
-        <TouchableOpacity
-          style={styles.ctaCard}
-          onPress={() => router.push("/login")}
-          accessibilityRole="button"
-        >
-          <View style={[styles.ctaIcon, { backgroundColor: colors.primary + "18" }]}>
-            <Ionicons name="log-in" size={20} color={colors.primary} />
-          </View>
-          <View style={{ flex: 1, marginLeft: 12 }}>
-            <Text style={styles.ctaTitle}>{t("home.professionals")}</Text>
-            <Text style={styles.ctaSub}>{t("home.professionalsSub")}</Text>
-          </View>
-          <Ionicons name="chevron-forward" size={18} color={colors.subtext} />
-        </TouchableOpacity>
-
-        <AppFooter colors={colors} />
-      </View>
-
-      {/* Navigation buttons — appear on every page */}
-      <NavigationBar colors={colors} />
-    </ScrollView>
+        </Text>
+      </Callout>
+    </View>
   );
 }
 
-function makeStyles(c: Palette) {
-  return StyleSheet.create({
-    container: { flex: 1, backgroundColor: c.background },
-
-    hero: {
-      backgroundColor: c.primary,
-      paddingHorizontal: 20,
-      paddingBottom: 24,
-      borderBottomLeftRadius: 28,
-      borderBottomRightRadius: 28,
-    },
-    heroTop: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", marginBottom: 14 },
-    heroBadge: {
-      flexDirection: "row", alignItems: "center", gap: 6,
-      backgroundColor: "rgba(255,255,255,0.18)",
-      paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999,
-    },
-    heroBadgeText: { color: c.onPrimary, fontSize: 10, fontWeight: "800", letterSpacing: 0.6 },
-    heroIconBtn: {
-      width: 34, height: 34, borderRadius: 17,
-      backgroundColor: "rgba(255,255,255,0.15)",
-      justifyContent: "center", alignItems: "center",
-    },
-    heroTitle: { color: c.onPrimary, fontSize: 30, fontWeight: "900", letterSpacing: -0.5 },
-    heroSub: { color: c.onPrimary, opacity: 0.85, fontSize: 14, lineHeight: 20, marginTop: 6, marginBottom: 16 },
-    heroSearch: {
-      flexDirection: "row", alignItems: "center", gap: 10,
-      backgroundColor: c.surface, borderRadius: 14,
-      paddingHorizontal: 14, paddingVertical: 12, marginBottom: 14,
-    },
-    heroSearchText: { fontSize: 14, color: c.subtext },
-    heroCtas: { flexDirection: "row", gap: 10, marginBottom: 18 },
-    heroCtaPrimary: {
-      flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-      backgroundColor: "rgba(255,255,255,0.22)",
-      paddingVertical: 12, borderRadius: 12,
-      borderWidth: 1, borderColor: "rgba(255,255,255,0.3)",
-    },
-    heroCtaPrimaryText: { color: c.onPrimary, fontWeight: "700", fontSize: 14 },
-    heroCtaSecondary: {
-      flex: 1, flexDirection: "row", alignItems: "center", justifyContent: "center", gap: 8,
-      backgroundColor: "transparent",
-      paddingVertical: 12, borderRadius: 12,
-      borderWidth: 1, borderColor: "rgba(255,255,255,0.4)",
-    },
-    heroCtaSecondaryText: { color: c.onPrimary, fontWeight: "600", fontSize: 14 },
-
-    statsStrip: {
-      flexDirection: "row", alignItems: "center", justifyContent: "space-between",
-      backgroundColor: "rgba(0,0,0,0.18)", borderRadius: 14, paddingVertical: 10, paddingHorizontal: 8,
-    },
-    stat: { flex: 1, alignItems: "center" },
-    statNum: { color: c.onPrimary, fontSize: 15, fontWeight: "800" },
-    statLabel: { color: c.onPrimary, opacity: 0.7, fontSize: 9, marginTop: 2, textTransform: "uppercase", letterSpacing: 0.4 },
-    statDivider: { width: 1, height: 26, backgroundColor: "rgba(255,255,255,0.25)" },
-
-    alertBanner: {
-      flexDirection: "row", alignItems: "center", gap: 10,
-      backgroundColor: c.reserve, marginHorizontal: 16, marginTop: 14,
-      paddingHorizontal: 14, paddingVertical: 12, borderRadius: 12,
-    },
-    alertBannerText: { flex: 1, color: c.onPrimary, fontSize: 12, fontWeight: "600" },
-    alertBannerLink: { color: c.onPrimary, fontSize: 12, fontWeight: "800" },
-
-    content: { padding: 16 },
-    section: { marginBottom: 20 },
-    sectionTitle: {
-      fontSize: 11, fontWeight: "700", color: c.subtext,
-      textTransform: "uppercase", letterSpacing: 0.5, marginBottom: 10, marginTop: 4,
-    },
-    sectionHint: { fontSize: 12, color: c.subtext, marginBottom: 12, marginTop: -6 },
-    card: {
-      backgroundColor: c.surface, padding: 16, borderRadius: 12,
-      borderWidth: 1, borderColor: c.border,
-    },
-    loadingRow: { flexDirection: "row", alignItems: "center", gap: 8, paddingVertical: 16, justifyContent: "center" },
-    loadingText: { fontSize: 12, color: c.subtext },
-
-    actionGrid: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-    actionTile: {
-      width: "31%", backgroundColor: c.surface, borderRadius: 14,
-      padding: 12, borderWidth: 1, borderColor: c.border, alignItems: "flex-start",
-    },
-    actionIcon: { width: 38, height: 38, borderRadius: 10, justifyContent: "center", alignItems: "center", marginBottom: 8 },
-    actionLabel: { fontSize: 13, fontWeight: "700", color: c.text },
-    actionSub: { fontSize: 10, color: c.subtext, marginTop: 2 },
-
-    awareRow: { flexDirection: "row", justifyContent: "space-around" },
-    awareItem: { alignItems: "center" },
-    awareCount: { fontSize: 28, fontWeight: "800" },
-    awareLabel: { fontSize: 11, color: c.subtext, marginTop: 4 },
-
-    viewAllButton: { paddingVertical: 12, alignItems: "center" },
-    viewAllText: { fontSize: 13, color: c.primary, fontWeight: "600" },
-
-    emptyText: { fontSize: 13, color: c.subtext, textAlign: "center", marginTop: 20 },
-
-    trustRow: { flexDirection: "row", flexWrap: "wrap", gap: 8, marginBottom: 16 },
-    trustChip: {
-      paddingHorizontal: 10, paddingVertical: 5, borderRadius: 999,
-      backgroundColor: c.surface, borderWidth: 1, borderColor: c.border,
-    },
-    trustText: { fontSize: 10, fontWeight: "700", color: c.subtext, letterSpacing: 0.3 },
-
-    ctaCard: {
-      flexDirection: "row", alignItems: "center",
-      backgroundColor: c.surface, padding: 14, borderRadius: 14,
-      borderWidth: 1, borderColor: c.border, marginBottom: 10,
-    },
-    ctaIcon: { width: 38, height: 38, borderRadius: 10, justifyContent: "center", alignItems: "center" },
-    ctaTitle: { fontSize: 14, fontWeight: "700", color: c.text },
-    ctaSub: { fontSize: 12, color: c.subtext, marginTop: 2 },
-  });
+function SearchBox() {
+  const { colors } = useTheme();
+  const router = useRouter();
+  const [q, setQ] = useState("");
+  const go = () => router.push(q.trim() ? (`/search?q=${encodeURIComponent(q.trim())}` as any) : "/search");
+  return (
+    <View style={[styles.search, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+      <Ionicons name="search" size={18} color={colors.subtext} />
+      <TextInput
+        value={q}
+        onChangeText={setQ}
+        onSubmitEditing={go}
+        placeholder="Search an organism or antibiotic, e.g. Klebsiella, ceftriaxone"
+        placeholderTextColor={colors.subtext}
+        style={[styles.searchInput, { color: colors.text }]}
+        returnKeyType="search"
+        accessibilityLabel="Search organisms and antibiotics"
+      />
+      <Button label="Search" size="sm" onPress={go} />
+    </View>
+  );
 }
+
+/** Public landing page and the home for students. */
+export function PublicHome() {
+  const { colors } = useTheme();
+  const router = useRouter();
+  const { user, isAuthenticated } = useAuth();
+  const [hospital, setHospital] = useState("");
+  const role = navRole(user);
+
+  return (
+    <Screen>
+      <InstallBanner />
+      <PageHeader
+        eyebrow={role === "student" ? "Student access" : "Antimicrobial stewardship · Uganda"}
+        title={role === "student" ? `Welcome, ${user?.full_name?.split(" ")[0] ?? ""}` : "Know your local resistance before you prescribe"}
+        subtitle="Hospital antibiograms built from real culture results, WHO AWaRe guidance and Uganda Clinical Guidelines 2023, working offline on any device."
+      />
+      <SearchBox />
+
+      {!isAuthenticated ? (
+        <Card style={{ marginTop: 16 }}>
+          <View style={styles.cta}>
+            <View style={{ flex: 1, minWidth: 220 }}>
+              <Text style={[styles.ctaTitle, { color: colors.text }]}>Working in a Ugandan health facility?</Text>
+              <Text style={[styles.ctaText, { color: colors.subtext }]}>
+                Create an account to record patients, cultures and antibiotic courses. Clinical accounts are verified by your administrator.
+              </Text>
+            </View>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Button label="Create account" onPress={() => router.push("/register")} />
+              <Button label="Sign in" variant="secondary" onPress={() => router.push("/login")} />
+            </View>
+          </View>
+        </Card>
+      ) : null}
+
+      <Section title="Resistance indicators" style={{ marginTop: 24 }} action={<HospitalPickerCompact value={hospital} onChange={setHospital} />}>
+        <IndicatorTiles hospital={hospital} />
+        <Text style={[styles.note, { color: colors.subtext }]}>
+          Calculated from first isolates recorded in Steward AMR (WHO GLASS first-isolate rule). Small numbers are shown with their denominators. Interpret them with caution.
+        </Text>
+      </Section>
+
+      <Section title="Alerts">
+        <AlertList hospital={hospital} />
+      </Section>
+
+      <Section title="Where to go next">
+        <Grid columns={3} phoneColumns={1}>
+          <Shortcut icon="pulse-outline" title="Antibiogram" text="% susceptible by organism and drug, with trends." route="/resistance" />
+          <Shortcut icon="book-outline" title="Treatment guidelines" text="UCG 2023 first-line therapy for common infections." route="/guidelines" />
+          <Shortcut icon="bar-chart-outline" title="Antibiotic consumption" text="DDD per 100 patient-days and AWaRe balance." route="/consumption" />
+          {role === "student" ? (
+            <Shortcut icon="medkit-outline" title="Decision support" text="Practise choosing therapy for a case." route="/cds" />
+          ) : null}
+        </Grid>
+      </Section>
+
+      <Section title="WHO priority pathogens in Uganda">
+        <Card padded={false}>
+          {UGANDA_PRIORITY_PATHOGENS.map((p, i) => (
+            <View key={p.name} style={[styles.pathogen, { borderBottomColor: colors.border, borderBottomWidth: i === UGANDA_PRIORITY_PATHOGENS.length - 1 ? 0 : StyleSheet.hairlineWidth }]}>
+              <View style={{ flex: 1 }}>
+                <Text style={[styles.pathTitle, { color: colors.text }]}>{p.name}</Text>
+                <Text style={[styles.pathText, { color: colors.subtext }]}>{p.localNote}</Text>
+              </View>
+              <Badge label={p.concern} tone={p.concern === "Critical" ? "danger" : p.concern === "High" ? "warning" : "neutral"} />
+            </View>
+          ))}
+        </Card>
+      </Section>
+    </Screen>
+  );
+}
+
+function HospitalPickerCompact(props: { value: string; onChange: (h: string) => void }) {
+  return <View style={{ maxWidth: 640 }}><HospitalPicker {...props} /></View>;
+}
+
+function Shortcut({ icon, title, text, route }: { icon: any; title: string; text: string; route: string }) {
+  const { colors } = useTheme();
+  const router = useRouter();
+  return (
+    <Card onPress={() => router.push(route as any)} accessibilityLabel={title} style={{ minHeight: 110 }}>
+      <View style={[styles.scIcon, { backgroundColor: colors.primarySoft }]}>
+        <Ionicons name={icon} size={18} color={colors.primary} />
+      </View>
+      <Text style={[styles.ctaTitle, { color: colors.text, marginTop: 10 }]}>{title}</Text>
+      <Text style={[styles.ctaText, { color: colors.subtext }]}>{text}</Text>
+    </Card>
+  );
+}
+
+/** Signed in, waiting for an administrator to verify the clinical role. */
+export function PendingHome() {
+  const { colors } = useTheme();
+  const { user, refreshUser, logout } = useAuth();
+  const router = useRouter();
+  const [checking, setChecking] = useState(false);
+  return (
+    <Screen wide={false}>
+      <PageHeader eyebrow="Account verification" title="Your account is waiting for approval" />
+      <Callout tone="warning" title="Patient data is locked until you are verified">
+        <Text style={{ color: colors.text, fontSize: 13, lineHeight: 20 }}>
+          An administrator at {user?.hospital || "your facility"} needs to confirm that you are a registered{" "}
+          {user?.role === "lab_attendant" ? "laboratory officer" : user?.role ?? "clinician"}. This protects patient records
+          and the clinical discussion. You will have full access as soon as you are approved.
+        </Text>
+      </Callout>
+      <View style={{ flexDirection: "row", gap: 8, marginTop: 16, flexWrap: "wrap" }}>
+        <Button
+          label="Check again"
+          icon="refresh"
+          loading={checking}
+          onPress={async () => { setChecking(true); await refreshUser(); setChecking(false); }}
+        />
+        <Button label="Sign out" variant="secondary" onPress={logout} />
+      </View>
+      <Section title="Available while you wait" style={{ marginTop: 28 }}>
+        <Grid columns={2} phoneColumns={1}>
+          <Shortcut icon="pulse-outline" title="Antibiogram" text="Local resistance from recorded isolates." route="/resistance" />
+          <Shortcut icon="book-outline" title="Guidelines" text="UCG 2023 first-line therapy." route="/guidelines" />
+        </Grid>
+      </Section>
+    </Screen>
+  );
+}
+
+const styles = StyleSheet.create({
+  search: { flexDirection: "row", alignItems: "center", gap: 10, borderWidth: 1, borderRadius: 12, paddingLeft: 14, paddingRight: 6, height: 52 },
+  searchInput: { flex: 1, fontSize: 15, height: "100%" },
+  cta: { flexDirection: "row", flexWrap: "wrap", alignItems: "center", gap: 16 },
+  ctaTitle: { fontSize: 15, fontWeight: "700" },
+  ctaText: { fontSize: 13, lineHeight: 19, marginTop: 4 },
+  note: { fontSize: 12, marginTop: 4, lineHeight: 17 },
+  pathogen: { flexDirection: "row", alignItems: "center", gap: 12, padding: 14 },
+  pathTitle: { fontSize: 14, fontWeight: "600" },
+  pathText: { fontSize: 12, marginTop: 2, lineHeight: 17 },
+  scIcon: { width: 34, height: 34, borderRadius: 9, alignItems: "center", justifyContent: "center" },
+});

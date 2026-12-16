@@ -65,6 +65,17 @@ def _ensure_new_columns() -> None:
             "sex": "VARCHAR DEFAULT ''",
             "unit": "VARCHAR DEFAULT ''",
         },
+        "patient": {
+            "ward": "VARCHAR DEFAULT ''",
+            "status": "VARCHAR DEFAULT 'admitted'",
+            "outcome_note": "VARCHAR DEFAULT ''",
+        },
+        # Existing accounts stay usable; only new self-registrations start as
+        # 'pending' until an administrator verifies them.
+        "user": {
+            "approval_status": "VARCHAR DEFAULT 'approved'",
+            "license_number": "VARCHAR DEFAULT ''",
+        },
     }
 
     inspector = inspect(engine)
@@ -86,7 +97,7 @@ def _ensure_new_columns() -> None:
             for column, definition in columns.items():
                 if column not in present:
                     conn.execute(
-                        text(f"ALTER TABLE {table} ADD COLUMN {column} {definition}")
+                        text(f'ALTER TABLE "{table}" ADD COLUMN {column} {definition}')
                     )
         if "labresult" in tables and "patient_key" not in lab_present:
             conn.execute(

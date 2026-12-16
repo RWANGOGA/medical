@@ -4,8 +4,11 @@ import { Ionicons } from "@expo/vector-icons";
 import { useTheme } from "../context/ThemeContext";
 import { useI18n } from "../context/I18nContext";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useAuth } from "../context/AuthContext";
 
-const STORAGE_KEY = "steward:onboarded:v1";
+// v2: shown once per device, only after the first sign-in (never on top of
+// the public site or the sign-in form).
+const STORAGE_KEY = "steward:onboarded:v2";
 
 interface Step {
   icon: string;
@@ -18,8 +21,10 @@ export function OnboardingTour() {
   const { t } = useI18n();
   const [visible, setVisible] = useState(false);
   const [step, setStep] = useState(0);
+  const { isAuthenticated } = useAuth();
 
   useEffect(() => {
+    if (!isAuthenticated) return;
     (async () => {
       try {
         const done = await AsyncStorage.getItem(STORAGE_KEY);
@@ -28,14 +33,13 @@ export function OnboardingTour() {
         // ignore
       }
     })();
-  }, []);
+  }, [isAuthenticated]);
 
   const steps: Step[] = [
     { icon: "shield-checkmark", title: "Welcome to Steward AMR", body: "Antimicrobial-resistance surveillance and stewardship for Ugandan hospitals. Works offline on any device." },
-    { icon: "search", title: t("nav.search"), body: "Look up organisms and antibiotics, with WHO AWaRe categories and Uganda brand names." },
-    { icon: "pulse", title: t("nav.resistance"), body: "Browse the hospital antibiogram and WHO-priority resistant organisms." },
-    { icon: "cloud-offline", title: t("common.offline"), body: "Data is cached locally and writes are queued until you reconnect." },
-    { icon: "download", title: t("common.getTheApp"), body: "Install the web app or download the Android APK from the bar at the top of every page." },
+    { icon: "people", title: "Patients and antibiotic courses", body: "Register patients, record cultures and antibiotic courses, and complete the 48–72 hour stewardship review." },
+    { icon: "pulse", title: t("nav.resistance"), body: "Your hospital antibiogram and resistance indicators are calculated from the lab results your team records." },
+    { icon: "cloud-offline", title: t("common.offline"), body: "Data is cached on this device and changes are queued until you reconnect." },
   ];
 
   const close = async () => {

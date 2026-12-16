@@ -1,361 +1,161 @@
-import { useQuery } from "@tanstack/react-query";
-import { useState, useMemo } from "react";
-import {
-  View, Text, ScrollView, TouchableOpacity, ActivityIndicator, StyleSheet, TextInput, Linking,
-} from "react-native";
+import React, { useMemo, useState } from "react";
+import { Alert, Linking, Text, View } from "react-native";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Ionicons } from "@expo/vector-icons";
 import { api, ApiError } from "../../services/api";
-import { Palette } from "../../constants/branding";
-import { formatUgandaDate } from "../../constants/uganda";
+import { useAuth } from "../../context/AuthContext";
 import { useTheme } from "../../context/ThemeContext";
-import { useResponsive } from "../../utils/responsive";
-import { PublicationsSidebar } from "./components/PublicationsSidebar";
+import { Screen } from "../../components/screen";
+import {
+  Badge, Button, Card, Chips, EmptyState, ErrorState, Field, Grid, Input, LoadingState, PageHeader,
+} from "../../components/ui";
+import { formatUgandaDate } from "../../constants/uganda";
 
-const CATEGORIES = ["all", "amr", "stewardship", "guidelines", "research", "case_study"];
-const CONTENT_TYPES = ["all", "article", "video", "paper", "url", "podcast"];
+const CATEGORIES = ["all", "amr", "stewardship", "guidelines", "research", "case_study"] as const;
+const CATEGORY_LABEL: Record<string, string> = {
+  all: "All", amr: "AMR", stewardship: "Stewardship", guidelines: "Guidelines", research: "Research", case_study: "Case studies",
+};
+const TYPES = ["article", "paper", "url", "video", "podcast"] as const;
+const TYPE_ICON: Record<string, any> = {
+  article: "newspaper-outline", paper: "document-text-outline", url: "link-outline", video: "videocam-outline", podcast: "headset-outline",
+};
 
-interface PublicationsScreenProps {
-  colors: Palette;
-}
-
-export function PublicationsScreen({ colors }: PublicationsScreenProps) {
+export function PublicationsScreen() {
+  const { colors } = useTheme();
+  const { isAuthenticated, isAdmin } = useAuth();
   const router = useRouter();
-  const insets = useSafeAreaInsets();
-  const { isTabletOrLarger } = useResponsive();
-  const [searchQuery, setSearchQuery] = useState("");
-  const [selectedCategory, setSelectedCategory] = useState("all");
-  const [selectedType, setSelectedType] = useState("all");
+  const qc = useQueryClient();
+  const [category, setCategory] = useState<(typeof CATEGORIES)[number]>("all");
+  const [search, setSearch] = useState("");
+  const [adding, setAdding] = useState(false);
+  const [open, setOpen] = useState<number | null>(null);
 
-  const { data: publications, isLoading, error } = useQuery({
-    queryKey: ["publications", selectedCategory, selectedType],
-    queryFn: () =>
-      api.getPublications(
-        1,
-        50,
-        selectedCategory === "all" ? undefined : selectedCategory
-      ),
+  const q = useQuery({
+    queryKey: ["publications", category],
+    queryFn: () => api.getPublications(1, 50, category === "all" ? undefined : category),
+    enabled: isAuthenticated,
   });
+  const locked = !isAuthenticated || (q.error instanceof ApiError && q.error.status === 401);
 
-  const needsSignIn = error instanceof ApiError && error.status === 401;
+  const list = useMemo(() => {
+    const s = search.trim().toLowerCase();
+    return (q.data?.publications ?? []).filter((p: any) =>
+      !s || [p.title, p.description, ...(p.tags ?? [])].some((v: string) => (v ?? "").toLowerCase().includes(s))
+    );
+  }, [q.data, search]);
 
-  const filteredPublications = useMemo(() => {
-    if (!publications?.publications) return [];
-    let filtered = publications.publications;
-
-    if (selectedType !== "all") {
-      filtered = filtered.filter((p: any) => p.content_type === selectedType);
-    }
-
-    if (searchQuery) {
-      const q = searchQuery.toLowerCase();
-      filtered = filtered.filter(
-        (p: any) =>
-          p.title.toLowerCase().includes(q) ||
-          p.description?.toLowerCase().includes(q) ||
-          p.tags?.some((t: string) => t.toLowerCase().includes(q))
-      );
-    }
-
-    return filtered;
-  }, [publications, selectedType, searchQuery]);
-
-  const getContentTypeIcon = (type: string) => {
-    switch (type) {
-      case "video": return "videocam";
-      case "paper": return "document-text";
-      case "url": return "link";
-      case "podcast": return "headset";
-      default: return "newspaper";
-    }
-  };
-
-  const getContentTypeColor = (type: string) => {
-    switch (type) {
-      case "video": return colors.reserve;
-      case "paper": return colors.watch;
-      case "url": return colors.access;
-      case "podcast": return colors.primary;
-      default: return colors.primary;
-    }
-  };
-
-  const handleOpenPublication = async (pub: any) => {
-    if (pub.content_type === "url" && pub.content_url) {
-      Linking.openURL(pub.content_url);
-    } else if (pub.content_type === "video" && pub.content_url) {
-      Linking.openURL(pub.content_url);
-    } else {
-      router.push(`/publication/${pub.id}` as any);
-    }
-  };
-
-  const styles = makeStyles(colors);
+  const remove = (p: any) =>
+    Alert.alert("Delete publication", `Delete "${p.title}"?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: async () => { await api.deletePublication(p.id); qc.invalidateQueries({ queryKey: ["publications"] }); } },
+    ]);
 
   return (
-    <View style={styles.layout}>
-      <PublicationsSidebar
-        colors={colors}
-        selectedCategory={selectedCategory}
-        selectedType={selectedType}
-        onCategoryChange={setSelectedCategory}
-        onTypeChange={setSelectedType}
+    <Screen>
+      <PageHeader
+        title="Publications"
+        subtitle="Curated AMR research, national guidance and stewardship resources for registered health workers."
+        actions={isAdmin && !adding ? <Button label="Add publication" icon="add" onPress={() => setAdding(true)} /> : undefined}
       />
-      <ScrollView style={[styles.container, isTabletOrLarger && styles.containerWithSidebar]} contentContainerStyle={{ paddingBottom: 90 }}>
-        <View style={[styles.header, { paddingTop: insets.top + 16 }, isTabletOrLarger && styles.headerWithSidebar]}>
-          <Text style={styles.title}>Medical Publications</Text>
-          <Text style={styles.subtitle}>Latest research and findings</Text>
-        </View>
 
-        <View style={styles.content}>
-          {/* Search */}
-          <View style={styles.searchContainer}>
-            <Ionicons name="search" size={20} color={colors.subtext} />
-            <TextInput
-              style={styles.searchInput}
-              placeholder="Search publications..."
-              placeholderTextColor={colors.subtext}
-              value={searchQuery}
-              onChangeText={setSearchQuery}
-            />
+      {locked ? (
+        <Card>
+          <EmptyState icon="lock-closed-outline" title="Sign in to open the library"
+            message="The library is for registered health workers and students."
+            action={<Button label="Sign in" onPress={() => router.push("/login")} />} />
+        </Card>
+      ) : (
+        <>
+          {adding ? <AddPublication onDone={() => { setAdding(false); qc.invalidateQueries({ queryKey: ["publications"] }); }} onCancel={() => setAdding(false)} /> : null}
+          <View style={{ gap: 12, marginBottom: 16 }}>
+            <Input value={search} onChangeText={setSearch} placeholder="Search titles, descriptions and tags" accessibilityLabel="Search publications" />
+            <Chips options={CATEGORIES} value={category} onChange={setCategory} getLabel={(c) => CATEGORY_LABEL[c]} />
           </View>
-
-          {/* Category Filter */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-            {CATEGORIES.map((cat) => (
-              <TouchableOpacity
-                key={cat}
-                style={[
-                  styles.filterChip,
-                  selectedCategory === cat && styles.filterChipActive,
-                ]}
-                onPress={() => setSelectedCategory(cat)}
-              >
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    selectedCategory === cat && styles.filterChipTextActive,
-                  ]}
-                >
-                  {cat === "all" ? "All" : cat.replace("_", " ")}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-
-          {/* Content Type Filter */}
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.filterRow}>
-            {CONTENT_TYPES.map((type) => (
-              <TouchableOpacity
-                key={type}
-                style={[
-                  styles.filterChip,
-                  selectedType === type && styles.filterChipActive,
-                ]}
-                onPress={() => setSelectedType(type)}
-              >
-                <Ionicons
-                  name={getContentTypeIcon(type) as any}
-                  size={14}
-                  color={selectedType === type ? colors.onPrimary : colors.subtext}
-                />
-                <Text
-                  style={[
-                    styles.filterChipText,
-                    selectedType === type && styles.filterChipTextActive,
-                  ]}
-                >
-                  {type === "all" ? "All Types" : type}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
-
-          {/* Publications List */}
-          {needsSignIn ? (
-            <View style={styles.emptyState}>
-              <Ionicons name="lock-closed-outline" size={48} color={colors.subtext} />
-              <Text style={styles.emptyText}>Sign in to browse publications</Text>
-              <Text style={styles.emptySubtext}>
-                The clinical library is available to registered health workers.
-              </Text>
-              <TouchableOpacity
-                style={styles.signInButton}
-                onPress={() => router.push("/login" as any)}
-              >
-                <Text style={styles.signInButtonText}>Sign in</Text>
-              </TouchableOpacity>
-            </View>
-          ) : isLoading ? (
-            <ActivityIndicator size="large" color={colors.primary} style={{ marginTop: 40 }} />
-          ) : filteredPublications.length > 0 ? (
-            filteredPublications.map((pub: any) => (
-              <TouchableOpacity
-                key={pub.id}
-                style={styles.publicationCard}
-                onPress={() => handleOpenPublication(pub)}
-                activeOpacity={0.7}
-              >
-                <View style={styles.publicationHeader}>
-                  <View
-                    style={[
-                      styles.typeIcon,
-                      { backgroundColor: getContentTypeColor(pub.content_type) + "20" },
-                    ]}
-                  >
-                    <Ionicons
-                      name={getContentTypeIcon(pub.content_type) as any}
-                      size={20}
-                      color={getContentTypeColor(pub.content_type)}
-                    />
-                  </View>
-                  <View style={{ flex: 1 }}>
-                    <Text style={styles.publicationTitle} numberOfLines={2}>
-                      {pub.title}
-                    </Text>
-                    <Text style={styles.publicationMeta}>
-                      {pub.author_name} · {formatUgandaDate(pub.created_at)}
-                    </Text>
-                  </View>
-                </View>
-
-                {pub.description && (
-                  <Text style={styles.publicationDescription} numberOfLines={3}>
-                    {pub.description}
-                  </Text>
-                )}
-
-                <View style={styles.publicationFooter}>
-                  <View style={styles.tagsRow}>
-                    {pub.tags?.slice(0, 3).map((tag: string, i: number) => (
-                      <View key={i} style={styles.tag}>
-                        <Text style={styles.tagText}>{tag}</Text>
-                      </View>
-                    ))}
-                  </View>
-                  <View style={styles.statsRow}>
-                    <Ionicons name="eye" size={14} color={colors.subtext} />
-                    <Text style={styles.statsText}>{pub.view_count || 0}</Text>
-                    {pub.has_file && (
-                      <>
-                        <Ionicons name="attach" size={14} color={colors.subtext} style={{ marginLeft: 12 }} />
-                        <Text style={styles.statsText}>{pub.file_name}</Text>
-                      </>
-                    )}
-                  </View>
-                </View>
-              </TouchableOpacity>
-            ))
+          {q.isLoading ? <LoadingState /> : q.isError ? <ErrorState onRetry={() => q.refetch()} /> : list.length === 0 ? (
+            <Card>
+              <EmptyState icon="library-outline"
+                title={search ? "Nothing matches your search" : "No publications yet"}
+                message={isAdmin ? "Add guidance documents, papers and links for your clinicians." : "Your administrator has not added any publications yet."}
+                action={isAdmin && !adding ? <Button size="sm" label="Add publication" icon="add" onPress={() => setAdding(true)} /> : undefined} />
+            </Card>
           ) : (
-            <View style={styles.emptyState}>
-              <Ionicons name="newspaper-outline" size={48} color={colors.subtext} />
-              <Text style={styles.emptyText}>No publications found</Text>
-              <Text style={styles.emptySubtext}>Try adjusting your search or filters</Text>
-            </View>
+            <Grid columns={2} phoneColumns={1}>
+              {list.map((p: any) => (
+                <Card key={p.id} onPress={() => (p.content_url ? Linking.openURL(p.content_url) : setOpen(open === p.id ? null : p.id))}
+                  accessibilityLabel={p.title} style={{ minHeight: 130 }}>
+                  <View style={{ flexDirection: "row", gap: 10 }}>
+                    <View style={{ width: 36, height: 36, borderRadius: 9, backgroundColor: colors.primarySoft, alignItems: "center", justifyContent: "center" }}>
+                      <Ionicons name={TYPE_ICON[p.content_type] ?? "newspaper-outline"} size={18} color={colors.primary} />
+                    </View>
+                    <View style={{ flex: 1 }}>
+                      <Text style={{ color: colors.text, fontSize: 15, fontWeight: "700" }} numberOfLines={2}>{p.title}</Text>
+                      <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 2 }}>
+                        {CATEGORY_LABEL[p.category] ?? (p.category || "General")} · {formatUgandaDate(p.created_at)}{p.author_name ? ` · ${p.author_name}` : ""}
+                      </Text>
+                    </View>
+                    {p.content_url ? <Ionicons name="open-outline" size={16} color={colors.subtext} /> : null}
+                  </View>
+                  {p.description ? (
+                    <Text style={{ color: colors.text, fontSize: 13, lineHeight: 19, marginTop: 10 }} numberOfLines={open === p.id ? undefined : 3}>
+                      {p.description}
+                    </Text>
+                  ) : null}
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 6, marginTop: 10, alignItems: "center" }}>
+                    {(p.tags ?? []).slice(0, 4).map((t: string) => <Badge key={t} label={t} />)}
+                    {isAdmin ? <View style={{ marginLeft: "auto" }}><Button size="sm" variant="ghost" label="Delete" onPress={() => remove(p)} /></View> : null}
+                  </View>
+                </Card>
+              ))}
+            </Grid>
           )}
-        </View>
-      </ScrollView>
-    </View>
+        </>
+      )}
+    </Screen>
   );
 }
 
-function makeStyles(c: Palette) {
-  return StyleSheet.create({
-    layout: { flex: 1, flexDirection: "row", backgroundColor: c.background },
-    container: { flex: 1, backgroundColor: c.background },
-    containerWithSidebar: { marginLeft: 0 },
-    header: {
-      backgroundColor: c.primary,
-      padding: 20,
-      borderBottomLeftRadius: 24,
-      borderBottomRightRadius: 24,
-    },
-    headerWithSidebar: {
-      borderBottomLeftRadius: 0,
-    },
-    title: { fontSize: 24, fontWeight: "800", color: c.onPrimary },
-    subtitle: { fontSize: 13, color: c.onPrimary, opacity: 0.8, marginTop: 4 },
-    content: { padding: 16 },
-    searchContainer: {
-      flexDirection: "row",
-      alignItems: "center",
-      backgroundColor: c.surface,
-      borderRadius: 12,
-      paddingHorizontal: 12,
-      paddingVertical: 10,
-      marginBottom: 16,
-      borderWidth: 1,
-      borderColor: c.border,
-      gap: 8,
-    },
-    searchInput: { flex: 1, fontSize: 16, color: c.text },
-    filterRow: { marginBottom: 12 },
-    filterChip: {
-      flexDirection: "row",
-      alignItems: "center",
-      gap: 4,
-      paddingHorizontal: 14,
-      paddingVertical: 8,
-      borderRadius: 20,
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-      marginRight: 8,
-      minHeight: 36,
-    },
-    filterChipActive: { backgroundColor: c.primary, borderColor: c.primary },
-    filterChipText: { fontSize: 12, color: c.subtext, textTransform: "capitalize" },
-    filterChipTextActive: { color: c.onPrimary, fontWeight: "600" },
-    publicationCard: {
-      backgroundColor: c.surface,
-      borderRadius: 12,
-      padding: 16,
-      marginBottom: 12,
-      borderWidth: 1,
-      borderColor: c.border,
-    },
-    publicationHeader: {
-      flexDirection: "row",
-      alignItems: "flex-start",
-      gap: 12,
-      marginBottom: 12,
-    },
-    typeIcon: {
-      width: 40,
-      height: 40,
-      borderRadius: 20,
-      justifyContent: "center",
-      alignItems: "center",
-    },
-    publicationTitle: { fontSize: 16, fontWeight: "700", color: c.text, flex: 1 },
-    publicationMeta: { fontSize: 12, color: c.subtext, marginTop: 4 },
-    publicationDescription: { fontSize: 13, color: c.text, lineHeight: 19, marginBottom: 12 },
-    publicationFooter: {
-      borderTopWidth: 1,
-      borderTopColor: c.border,
-      paddingTop: 12,
-    },
-    tagsRow: { flexDirection: "row", flexWrap: "wrap", gap: 6, marginBottom: 8 },
-    tag: {
-      backgroundColor: c.primary + "15",
-      paddingHorizontal: 8,
-      paddingVertical: 4,
-      borderRadius: 6,
-    },
-    tagText: { fontSize: 10, color: c.primary, fontWeight: "600" },
-    statsRow: { flexDirection: "row", alignItems: "center" },
-    statsText: { fontSize: 11, color: c.subtext, marginLeft: 4 },
-    emptyState: { alignItems: "center", paddingVertical: 60 },
-    emptyText: { fontSize: 16, fontWeight: "600", color: c.text, marginTop: 16 },
-    emptySubtext: { fontSize: 13, color: c.subtext, marginTop: 4, textAlign: "center", paddingHorizontal: 24 },
-    signInButton: {
-      marginTop: 18,
-      backgroundColor: c.primary,
-      paddingHorizontal: 22,
-      paddingVertical: 11,
-      borderRadius: 10,
-    },
-    signInButtonText: { color: c.onPrimary, fontWeight: "700", fontSize: 14 },
-  });
+function AddPublication({ onDone, onCancel }: { onDone: () => void; onCancel: () => void }) {
+  const [title, setTitle] = useState("");
+  const [url, setUrl] = useState("");
+  const [description, setDescription] = useState("");
+  const [tags, setTags] = useState("");
+  const [category, setCategory] = useState<string>("guidelines");
+  const [type, setType] = useState<(typeof TYPES)[number]>("url");
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const save = async () => {
+    if (title.trim().length < 3) { setError("Enter a title"); return; }
+    if (url && !/^https?:\/\//.test(url.trim())) { setError("Links must start with http:// or https://"); return; }
+    setBusy(true);
+    try {
+      await api.createPublication({
+        title: title.trim(), description: description.trim(), content_url: url.trim(), content_type: type, category,
+        tags: tags.split(",").map((t) => t.trim()).filter(Boolean),
+      });
+      onDone();
+    } catch (e: any) {
+      setError(e?.message ?? "Could not save");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <Card style={{ marginBottom: 16 }}>
+      <Field label="Title" required error={error}><Input value={title} onChangeText={(t) => { setTitle(t); setError(null); }} /></Field>
+      <Field label="Link" hint="Official source, e.g. the WHO or Ministry of Health page"><Input value={url} onChangeText={setUrl} autoCapitalize="none" placeholder="https://" /></Field>
+      <Field label="Category">
+        <Chips options={CATEGORIES.filter((c) => c !== "all")} value={category as any} onChange={setCategory} getLabel={(c) => CATEGORY_LABEL[c]} />
+      </Field>
+      <Field label="Type"><Chips options={TYPES} value={type} onChange={setType} getLabel={(t) => (t === "url" ? "Link" : t[0].toUpperCase() + t.slice(1))} /></Field>
+      <Field label="Summary"><Input value={description} onChangeText={setDescription} multiline /></Field>
+      <Field label="Tags" hint="Comma separated"><Input value={tags} onChangeText={setTags} placeholder="ESBL, UTI" /></Field>
+      <View style={{ flexDirection: "row", gap: 8 }}>
+        <Button label="Publish" icon="checkmark" loading={busy} onPress={save} />
+        <Button label="Cancel" variant="secondary" onPress={onCancel} />
+      </View>
+    </Card>
+  );
 }

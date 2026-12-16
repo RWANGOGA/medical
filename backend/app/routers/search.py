@@ -4,7 +4,7 @@ from pydantic import BaseModel
 
 from app.db import get_session
 from app.models import Patient, User
-from app.services.auth import get_current_user
+from app.services.auth import get_current_user, require_clinical_user
 
 router = APIRouter(prefix="/search", tags=["Search"])
 
@@ -32,7 +32,7 @@ class SearchResponse(BaseModel):
 def search_patients(
     payload: SearchRequest,
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_clinical_user),
 ):
     q = payload.query.strip()
     if not q:

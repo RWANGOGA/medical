@@ -61,6 +61,18 @@ DEMO_DOCTOR = {
 }
 
 
+def approve(username: str) -> None:
+    """Simulate an administrator verifying a self-registered clinician."""
+    from sqlmodel import Session, select
+    from app.models import User
+
+    with Session(app_db.engine) as session:
+        user = session.exec(select(User).where(User.username == username)).one()
+        user.approval_status = "approved"
+        session.add(user)
+        session.commit()
+
+
 @pytest.fixture(scope="session")
 def client():
     # Context manager triggers the FastAPI lifespan (tables + seed data).
@@ -73,5 +85,7 @@ def auth_headers(client):
     """Registers a dedicated test user once and returns auth headers."""
     res = client.post("/api/v1/auth/register", json=DEMO_DOCTOR)
     assert res.status_code == 200, res.text
+    assert res.json()["approval_status"] == "pending"
+    approve(DEMO_DOCTOR["username"])
     token = res.json()["access_token"]
     return {"Authorization": f"Bearer {token}"}

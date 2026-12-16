@@ -10,34 +10,40 @@ import { ThemeProvider, useTheme } from "../context/ThemeContext";
 import { I18nProvider } from "../context/I18nContext";
 import { ApiError, flushPendingMutations } from "../services/api";
 import { onOfflineSynced, refreshPendingCount, initCacheScope } from "../services/offline";
-import { DownloadAppPrompt } from "../components/download-app-prompt";
-import { AppTopBar } from "../components/top-bar";
+import { AppShell } from "../components/shell";
+import { CLINICAL_ROUTES, SIGNED_IN_ROUTES, navRole } from "../constants/navigation";
 import { OnboardingTour } from "../components/onboarding-tour";
 
 function AppContent() {
-  const { isAuthenticated, isLoading } = useAuth();
+  const { isAuthenticated, isLoading, user } = useAuth();
   const { colors } = useTheme();
   const router = useRouter();
   const segments = useSegments();
 
   useEffect(() => {
     if (isLoading) return;
+    // Group segments such as "(tabs)" are not part of the URL.
+    const route = segments.find((s) => !s.startsWith("(")) ?? "";
+    const role = navRole(user);
 
-    const currentRoute = segments[0];
-    
-    // List of protected routes that require authentication
-    const protectedRoutes = ["patients", "cds"];
-    
-    // If user is NOT authenticated and trying to access a protected route
-    if (!isAuthenticated && protectedRoutes.includes(currentRoute)) {
+    if (!isAuthenticated && (CLINICAL_ROUTES.includes(route) || SIGNED_IN_ROUTES.includes(route))) {
       router.replace("/login");
+      return;
     }
-    
-    // If user IS authenticated and on login/register, redirect to home
-    if (isAuthenticated && (currentRoute === "login" || currentRoute === "register")) {
-      router.replace("/(tabs)");
+    if (isAuthenticated && CLINICAL_ROUTES.includes(route) && !["clinician", "lab", "admin"].includes(role)) {
+      // Students and unverified accounts land on the home screen, which
+      // explains what they can do and how verification works.
+      router.replace("/");
+      return;
     }
-  }, [isAuthenticated, segments, isLoading]);
+    if (route === "staff" && role !== "admin") {
+      router.replace("/");
+      return;
+    }
+    if (isAuthenticated && (route === "login" || route === "register")) {
+      router.replace("/");
+    }
+  }, [isAuthenticated, segments, isLoading, user]);
 
   if (isLoading) {
     return (
@@ -48,14 +54,10 @@ function AppContent() {
   }
 
   return (
-    <View style={[styles.root, { backgroundColor: colors.background }]}>
-      <AppTopBar />
-      <View style={styles.stack}>
-        <Stack screenOptions={{ headerShown: false }} />
-      </View>
-      <DownloadAppPrompt />
+    <AppShell>
+      <Stack screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.background } }} />
       <OnboardingTour />
-    </View>
+    </AppShell>
   );
 }
 
@@ -100,12 +102,6 @@ export default function RootLayout() {
 }
 
 const styles = StyleSheet.create({
-  root: {
-    flex: 1,
-  },
-  stack: {
-    flex: 1,
-  },
   loading: {
     flex: 1,
     justifyContent: "center",

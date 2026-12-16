@@ -16,6 +16,9 @@ interface User {
   role: string;
   hospital: string;
   specialization: string;
+  approval_status?: string;
+  license_number?: string;
+  created_at?: string;
 }
 
 interface AuthContextType {
@@ -25,6 +28,8 @@ interface AuthContextType {
   user: User | null;
   login: (token: string, userData: User) => Promise<void>;
   logout: () => Promise<void>;
+  /** Re-read the account (e.g. after an administrator approves it). */
+  refreshUser: () => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
@@ -73,6 +78,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     queryClient.invalidateQueries();
   };
 
+  const refreshUser = async () => {
+    try {
+      const userData = await api.getMe();
+      setUser(userData);
+      await AsyncStorage.setItem("userData", JSON.stringify(userData));
+    } catch {
+      // keep current session data when offline
+    }
+  };
+
   const logout = async () => {
     await setCacheScope(null);
     await clearOfflineData();
@@ -84,7 +99,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ isAuthenticated, isLoading, isAdmin, user, login, logout }}>
+    <AuthContext.Provider value={{ isAuthenticated, isLoading, isAdmin, user, login, logout, refreshUser }}>
       {children}
     </AuthContext.Provider>
   );

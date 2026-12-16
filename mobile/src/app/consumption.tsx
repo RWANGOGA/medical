@@ -4,16 +4,16 @@ import {
   TouchableOpacity, ActivityIndicator, Alert,
 } from "react-native";
 import { useRouter } from "expo-router";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "../services/api";
 import { Palette } from "../constants/branding";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
 import { CONTENT_MAX_WIDTH } from "../components/screen";
-import { NavigationBar } from "../components/navigation-bar";
+import { Screen } from "../components/screen";
+import { navRole } from "../constants/navigation";
+import { PageHeader } from "../components/ui";
 import { EmptyState } from "../components/empty-state";
-import { AppFooter } from "../components/footer";
 
 const ALL = "All Hospitals";
 
@@ -101,8 +101,9 @@ function MonthlyBars({ rows, colors, styles }: any) {
 export default function ConsumptionScreen() {
   const router = useRouter();
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const { user, isAuthenticated } = useAuth();
+  // Only verified clinical staff can record consumption (the API enforces this too).
+  const canRecord = ["clinician", "lab", "admin"].includes(navRole(user));
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const queryClient = useQueryClient();
 
@@ -187,17 +188,13 @@ export default function ConsumptionScreen() {
   const drugRows = (summary?.by_drug || []).slice(0, 8);
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 90 }}>
-      {/* Navigation buttons — appear on every page */}
-      <NavigationBar colors={colors} />
-      <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.headerInner}>
-          <Text style={styles.title}>Antibiotic Consumption</Text>
-          <Text style={styles.subtitle}>WHO GLASS-AMC · ATC/DDD and AWaRe reporting</Text>
-        </View>
-      </View>
+    <Screen>
+      <PageHeader
+        title="Antibiotic consumption"
+        subtitle="Defined daily doses (WHO ATC/DDD) per 100 patient-days and the AWaRe balance. The WHO target is at least 60% Access antibiotics."
+      />
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}>
+      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
         {[ALL, ...(hospitals || [])].map((h) => (
           <TouchableOpacity key={h} style={[styles.chip, hospital === h && styles.chipActive]} onPress={() => setHospital(h)}>
             <Text style={[styles.chipText, hospital === h && styles.chipTextActive]}>{h}</Text>
@@ -255,7 +252,7 @@ export default function ConsumptionScreen() {
               )}
             </View>
 
-            {isAuthenticated && (
+            {canRecord && (
               <>
                 <TouchableOpacity style={styles.actionBtn} onPress={() => setShowForm(!showForm)}>
                   <Text style={[styles.actionText, { color: colors.onPrimary }]}>
@@ -343,9 +340,7 @@ export default function ConsumptionScreen() {
         )}
       </View>
 
-      {/* Footer with app features — appears on every page */}
-      <AppFooter colors={colors} />
-    </ScrollView>
+    </Screen>
   );
 }
 

@@ -16,6 +16,7 @@ from app.routers import (
     assistant,
     audit,
     auth,
+    care,
     cds,
     chat,
     dashboard,
@@ -55,6 +56,7 @@ app.add_middleware(
 for router in (
     organisms.router,
     antibiotics.router,
+    care.router,  # before patients: its /patients/reviews/due must win over /{patient_id}
     patients.router,
     cds.router,
     assistant.router,

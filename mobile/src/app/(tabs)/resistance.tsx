@@ -1,47 +1,20 @@
 import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { StyleSheet, Text, View, ScrollView, useWindowDimensions, ActivityIndicator, TouchableOpacity } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { useRouter } from "expo-router";
 import Svg, { Path, Circle, Line, Rect, Text as SvgText } from "react-native-svg";
 import { api } from "../../services/api";
 import { Palette } from "../../constants/branding";
 import { useTheme } from "../../context/ThemeContext";
-import { CONTENT_MAX_WIDTH } from "../../components/screen";
-import { EmptyState } from "../../components/empty-state";
+import { CONTENT_MAX_WIDTH, CONTENT_MAX_WIDTH_WIDE, Screen } from "../../components/screen";
+import { Button, Card, EmptyState, PageHeader, Section } from "../../components/ui";
+import { HospitalPicker, IndicatorTiles } from "../../features/surveillance/widgets";
+import { AntibiogramTable } from "../../features/surveillance/AntibiogramTable";
+import { useResponsive } from "../../utils/responsive";
 
 const H = 220;
-const MAX = 60;
 const L = 34, R = 12, T = 12, B = 30;
 const ALL = "All Hospitals";
-
-const WHO: Record<string, string> = {
-  "E. coli": "CRITICAL",
-  "K. pneumoniae": "CRITICAL",
-  "P. aeruginosa": "CRITICAL",
-  "S. aureus": "HIGH",
-};
-
-/** Short, chart-friendly organism label. Keeps every species distinct. */
-function shortOrganism(name: string): string {
-  const known: Record<string, string> = {
-    "Escherichia coli": "E. coli",
-    "Klebsiella pneumoniae": "K. pneumoniae",
-    "Staphylococcus aureus": "S. aureus",
-    "Pseudomonas aeruginosa": "P. aeruginosa",
-    "Enterococcus faecium": "E. faecium",
-    "Enterobacter cloacae complex": "E. cloacae",
-    "Acinetobacter baumannii": "A. baumannii",
-    "Stenotrophomonas maltophilia": "S. maltophilia",
-    "Salmonella enterica serovar Typhi": "S. Typhi",
-    "Shigella flexneri": "S. flexneri",
-    "Neisseria gonorrhoeae": "N. gonorrhoeae",
-    "Streptococcus pneumoniae": "S. pneumoniae",
-  };
-  if (known[name]) return known[name];
-  const [genus, species] = name.trim().split(/\s+/);
-  return species ? `${genus[0]}. ${species}` : name;
-}
 
 function QualityCard({ quality, loading, colors, styles }: any) {
   if (loading) return <ActivityIndicator color={colors.primary} />;
@@ -88,7 +61,7 @@ function StratifiedCard({ data, colors, styles }: any) {
   const groups = dims[dimension]?.groups || [];
 
   if (!dimKeys.length) {
-    return <EmptyState colors={colors} icon="pulse-outline" title="No isolates to stratify" subtitle="Add lab results to see GLASS resistance breakdowns." />;
+    return <EmptyState icon="pulse-outline" title="No isolates to stratify" message="Add lab results to see GLASS resistance breakdowns." />;
   }
 
   return (
@@ -169,92 +142,90 @@ function StratifiedCard({ data, colors, styles }: any) {
   );
 }
 
-function LineChart({ years, series, W, colors }: any) {
-  const IW = W - L - R, IH = H - T - B;
-  const y = (v: number) => T + IH - (v / MAX) * IH;
-  const x = (i: number) => L + (i / Math.max(years.length - 1, 1)) * IW;
+/** Yearly indicator lines on a 0–100% scale; gaps where nothing was tested. */
+function TrendChart({ trends, W, colors }: { trends: any[]; W: number; colors: Palette }) {
+  const series = [
+    { key: "esbl_ecoli", name: "3GC-R E. coli", color: colors.primary },
+    { key: "mrsa", name: "MRSA", color: colors.watch },
+    { key: "cre", name: "CRE", color: colors.reserve },
+  ];
+  const years = trends.map((t) => t.year);
+  const pw = W - L - R;
+  const ph = H - T - B;
+  const x = (i: number) => L + (years.length <= 1 ? pw / 2 : (i * pw) / (years.length - 1));
+  const y = (v: number) => T + ph - (v / 100) * ph;
   return (
     <View>
-      <Svg width={W} height={H}>
-        {[0, 15, 30, 45, 60].map((t) => (
-          <React.Fragment key={t}>
-            <Line x1={L} y1={y(t)} x2={W - R} y2={y(t)} stroke={colors.border} strokeWidth={1} />
-            <SvgText x={L - 6} y={y(t) + 4} fontSize={10} fill={colors.subtext} textAnchor="end">{t}</SvgText>
+      <Svg width={W} height={H} accessibilityLabel="Resistance indicator trend by year">
+        {[0, 25, 50, 75, 100].map((v) => (
+          <React.Fragment key={v}>
+            <Line x1={L} x2={W - R} y1={y(v)} y2={y(v)} stroke={colors.border} strokeWidth={1} />
+            <SvgText x={L - 6} y={y(v) + 4} fontSize={10} fill={colors.subtext} textAnchor="end">{v}%</SvgText>
           </React.Fragment>
         ))}
-        {years.map((yr: string, i: number) => (
+        {years.map((yr, i) => (
           <SvgText key={yr} x={x(i)} y={H - 8} fontSize={10} fill={colors.subtext} textAnchor="middle">{yr}</SvgText>
         ))}
-        {series.map((s: any) => (
-          <React.Fragment key={s.name}>
-            <Path d={s.data.map((v: number, i: number) => `${i === 0 ? "M" : "L"} ${x(i)} ${y(v)}`).join(" ")} fill="none" stroke={s.color} strokeWidth={2.5} />
-            {s.data.map((v: number, i: number) => <Circle key={i} cx={x(i)} cy={y(v)} r={3} fill={s.color} />)}
-          </React.Fragment>
-        ))}
+        {series.map((s) => {
+          // Break the line wherever a year has no tested isolates.
+          let d = "";
+          let pen = false;
+          trends.forEach((t, i) => {
+            const v = t[s.key];
+            if (v === null || v === undefined) { pen = false; return; }
+            d += `${pen ? "L" : "M"}${x(i)},${y(v)} `;
+            pen = true;
+          });
+          return (
+            <React.Fragment key={s.key}>
+              {d ? <Path d={d} stroke={s.color} strokeWidth={2.5} fill="none" /> : null}
+              {trends.map((t, i) => (t[s.key] === null || t[s.key] === undefined ? null : (
+                <Circle key={i} cx={x(i)} cy={y(t[s.key])} r={4} fill={s.color} />
+              )))}
+            </React.Fragment>
+          );
+        })}
       </Svg>
       <View style={stylesStatic.legendRow}>
-        {series.map((s: any) => (
-          <View key={s.name} style={stylesStatic.legendItem}>
+        {series.map((s) => (
+          <View key={s.key} style={stylesStatic.legendItem}>
             <View style={[stylesStatic.legendDot, { backgroundColor: s.color }]} />
-            <Text style={{ fontSize: 11, color: colors.subtext }}>{s.name}</Text>
+            <Text style={{ fontSize: 12, color: colors.subtext }}>{s.name}</Text>
           </View>
         ))}
       </View>
+      <Text style={{ fontSize: 12, color: colors.subtext, marginTop: 8 }}>
+        {trends.map((t) => `${t.year}: n=${t.esbl_ecoli_n}/${t.mrsa_n}/${t.cre_n}`).join(" · ")} (E. coli / S. aureus / Enterobacterales tested)
+      </Text>
     </View>
   );
 }
 
-function TrendDeltas({ trends, colors, styles }: any) {
-  if (!trends || trends.length < 2) return null;
-  const last = trends[trends.length - 1];
-  const prev = trends[trends.length - 2];
-  const rows = [
-    { name: "ESBL E. coli", color: colors.primary, v: last.esbl_ecoli, d: last.esbl_ecoli - prev.esbl_ecoli },
-    { name: "MRSA", color: colors.watch, v: last.mrsa, d: last.mrsa - prev.mrsa },
-    { name: "CRE", color: colors.reserve, v: last.cre, d: last.cre - prev.cre },
-  ];
+/** Local share of resistant results per organism, with isolate counts. */
+function OrganismBars({ rows, colors }: { rows: any[]; colors: Palette }) {
   return (
-    <View style={styles.deltaRow}>
-      {rows.map((r) => (
-        <View key={r.name} style={styles.deltaChip}>
-          <Text style={[styles.deltaName, { color: r.color }]}>{r.name}</Text>
-          <Text style={styles.deltaValue}>{r.v}%</Text>
-          <Text style={{ color: r.d > 0 ? colors.reserve : r.d < 0 ? colors.access : colors.subtext, fontWeight: "800", fontSize: 10 }}>
-            {r.d > 0 ? `+${r.d}` : r.d < 0 ? `${r.d}` : "0"} vs {prev.year}
-          </Text>
-        </View>
-      ))}
-    </View>
-  );
-}
-
-function BarChart({ items, W, colors }: any) {
-  const IW = W - L - R, IH = H - T - B;
-  const y = (v: number) => T + IH - (v / MAX) * IH;
-  const whoColor = (p: string) => (p === "CRITICAL" ? colors.reserve : colors.watch);
-  const gap = IW / items.length;
-  const barW = gap * 0.6;
-  return (
-    <Svg width={W} height={H}>
-      {[0, 15, 30, 45, 60].map((t) => (
-        <React.Fragment key={t}>
-          <Line x1={L} y1={y(t)} x2={W - R} y2={y(t)} stroke={colors.border} strokeWidth={1} />
-          <SvgText x={L - 6} y={y(t) + 4} fontSize={10} fill={colors.subtext} textAnchor="end">{t}</SvgText>
-        </React.Fragment>
-      ))}
-      {items.map((it: any, i: number) => {
-        const bx = L + i * gap + (gap - barW) / 2;
-        const by = y(it.value);
+    <View style={{ gap: 10 }}>
+      {rows.map((r) => {
+        const pct = r.pct_r ?? 0;
+        const color = pct >= 50 ? colors.reserve : pct >= 20 ? colors.watch : colors.access;
         return (
-          <React.Fragment key={it.id ?? it.label}>
-            <Rect x={bx} y={by} width={barW} height={T + IH - by} fill={whoColor(WHO[it.label] || "HIGH")} rx={4} />
-            <SvgText x={bx + barW / 2} y={H - 8} fontSize={7.5} fill={colors.subtext} textAnchor="middle">{it.label}</SvgText>
-          </React.Fragment>
+          <View key={r.id} accessibilityLabel={`${r.name}: ${pct}% of results resistant, ${r.isolates} isolates`}>
+            <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
+              <Text style={{ fontSize: 13, fontStyle: "italic", fontWeight: "600", color: colors.text }}>{r.name}</Text>
+              <Text style={{ fontSize: 12, color: colors.subtext }}>
+                <Text style={{ fontWeight: "800", color }}>{pct}% R</Text> · {r.isolates} isolate{r.isolates === 1 ? "" : "s"}
+              </Text>
+            </View>
+            <View style={{ height: 8, borderRadius: 4, backgroundColor: colors.surfaceAlt, marginTop: 4, overflow: "hidden" }}>
+              <View style={{ width: `${pct}%`, height: 8, borderRadius: 4, backgroundColor: color }} />
+            </View>
+          </View>
         );
       })}
-    </Svg>
+    </View>
   );
 }
+
 
 function EmpiricChecker({ stats, colors, styles }: any) {
   const [org, setOrg] = useState("E. coli");
@@ -307,141 +278,84 @@ function EmpiricChecker({ stats, colors, styles }: any) {
 export default function ResistanceScreen() {
   const router = useRouter();
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const { width } = useWindowDimensions();
+  const { isDesktopOrLarger } = useResponsive();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  // Chart width follows the content column (sidebar takes 252px on desktop).
+  const W = Math.max(280, Math.min(width - (isDesktopOrLarger ? 252 : 0), CONTENT_MAX_WIDTH_WIDE) - (isDesktopOrLarger ? 100 : 66));
 
-  // Chart width adapts to the screen but stays readable on wide displays
-  const contentWidth = Math.min(width, CONTENT_MAX_WIDTH);
-  const W = contentWidth - 64;
+  const [hospital, setHospital] = useState("");
+  const active = hospital || undefined;
 
-  const [hospital, setHospital] = useState(ALL);
-  const active = hospital === ALL ? undefined : hospital;
-
-  const { data: hospitals } = useQuery({ queryKey: ["hospitals"], queryFn: () => api.getHospitals() });
   const { data: trends, isLoading: lt } = useQuery({ queryKey: ["trends", hospital], queryFn: () => api.getDashboardTrends(active) });
-  const { data: organisms, isLoading: lo } = useQuery({ queryKey: ["organisms"], queryFn: api.getOrganisms });
+  const { data: orgRes, isLoading: lo } = useQuery({ queryKey: ["organism-resistance", hospital], queryFn: () => api.getOrganismResistance(active) });
   const { data: stats, isLoading: la } = useQuery({ queryKey: ["abx-stats", hospital], queryFn: () => api.getAntibiogramStats(active) });
   const { data: quality, isLoading: lq } = useQuery({ queryKey: ["surveillance-quality", hospital], queryFn: () => api.getSurveillanceQuality(active) });
   const { data: stratified, isLoading: ls } = useQuery({ queryKey: ["antibiogram-stratified", hospital], queryFn: () => api.getAntibiogramStratified(active) });
 
-  const whoColor = (p: string) => (p === "CRITICAL" ? colors.reserve : colors.watch);
-  const getSirColor = (val: string) => (val === "S" ? colors.access : val === "I" ? colors.watch : val === "R" ? colors.reserve : colors.subtext);
-  const letter = (c: any) => (c.n === 0 ? "-" : c.s >= c.i && c.s >= c.r ? "S" : c.i >= c.r ? "I" : "R");
-
-  const years = trends?.map((t: any) => t.year) || [];
-  const series = [
-    { name: "ESBL E. coli", color: colors.primary, data: trends?.map((t: any) => t.esbl_ecoli) || [] },
-    { name: "MRSA", color: colors.watch, data: trends?.map((t: any) => t.mrsa) || [] },
-    { name: "CRE", color: colors.reserve, data: trends?.map((t: any) => t.cre) || [] },
-  ];
-  const bars = (organisms || []).map((o: any) => ({
-    id: o.name,
-    label: shortOrganism(o.name),
-    value: o.resistance_rate,
+  const abgRows = (stats?.organisms ?? []).map((org: string) => ({
+    organism: org,
+    cells: (stats?.drugs ?? []).map((d: string) => ({ drug: d, n: stats.cells[org][d].n, pct_s: stats.cells[org][d].pct_s })),
   }));
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 90 }}>
-      <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.headerInner}>
-          <Text style={styles.title}>Resistance Dashboard</Text>
-          <Text style={styles.subtitle}>Surveillance data from recorded laboratory results</Text>
+    <Screen>
+      <PageHeader
+        title="Resistance"
+        subtitle="Antibiogram and resistance indicators calculated from recorded culture results (first isolates only)."
+        actions={<Button label="Consumption" icon="bar-chart-outline" variant="secondary" onPress={() => router.push("/consumption")} />}
+      />
+      <View style={{ marginBottom: 16 }}><HospitalPicker value={hospital} onChange={setHospital} /></View>
+
+      <Section title="Headline indicators"><IndicatorTiles hospital={hospital} /></Section>
+
+      <Section title="Antibiogram · % susceptible">
+        <Card>
+          {la ? <ActivityIndicator color={colors.primary} /> : abgRows.length ? (
+            <AntibiogramTable drugs={stats.drugs} rows={abgRows} />
+          ) : (
+            <EmptyState icon="flask-outline" title="No susceptibility results yet" message="Lab results entered in Steward AMR build this table." />
+          )}
+        </Card>
+      </Section>
+
+      <View style={styles.cols}>
+        <View style={styles.col}>
+          <Section title="Empiric therapy checker (90% rule)">
+            <Card>{la ? <ActivityIndicator color={colors.primary} /> : <EmpiricChecker stats={stats} colors={colors} styles={styles} />}</Card>
+          </Section>
+          <Section title="Resistance by organism">
+            <Card>
+              {lo ? <ActivityIndicator color={colors.primary} /> : orgRes?.length ? (
+                <>
+                  <OrganismBars rows={orgRes} colors={colors} />
+                  <Text style={styles.footnote}>Share of all S/I/R results for that organism that were resistant, first isolates only.</Text>
+                </>
+              ) : <EmptyState icon="flask-outline" title="No isolates recorded" />}
+            </Card>
+          </Section>
+        </View>
+        <View style={styles.col}>
+          <Section title="Trend by year">
+            <Card>
+              {lt ? <ActivityIndicator color={colors.primary} /> : trends?.length ? (
+                <TrendChart trends={trends} W={isDesktopOrLarger ? Math.min(W / 2 - 20, 560) : W} colors={colors} />
+              ) : <EmptyState icon="trending-up-outline" title="Not enough data for a trend" message="Trends appear once isolates with collection dates are recorded." />}
+            </Card>
+          </Section>
+          <Section title="Data quality (WHO GLASS)">
+            <Card><QualityCard quality={quality} loading={lq} colors={colors} styles={styles} /></Card>
+          </Section>
         </View>
       </View>
 
-      {/* Hospital filter */}
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow} contentContainerStyle={{ gap: 8, paddingHorizontal: 16, paddingVertical: 10 }}>
-        {[ALL, ...(hospitals || [])].map((h) => (
-          <TouchableOpacity key={h} style={[styles.chip, hospital === h && styles.chipActive]} onPress={() => setHospital(h)}>
-            <Text style={[styles.chipText, hospital === h && styles.chipTextActive]}>{h}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
-
-      <View style={styles.contentColumn}>
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Surveillance data quality (WHO GLASS)</Text>
-          <QualityCard quality={quality} loading={lq} colors={colors} styles={styles} />
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Stratified resistance (age, sex, ward, origin)</Text>
-          {ls ? <ActivityIndicator color={colors.primary} /> : <StratifiedCard data={stratified} colors={colors} styles={styles} />}
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Resistance trends over time (%)</Text>
-          {lt ? <ActivityIndicator color={colors.primary} /> : (
-            <View>
-              <LineChart years={years} series={series} W={W} colors={colors} />
-              <TrendDeltas trends={trends} colors={colors} styles={styles} />
-            </View>
-          )}
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Most resistant organisms — WHO priority</Text>
-          {lo ? <ActivityIndicator color={colors.primary} /> : <BarChart items={bars} W={W} colors={colors} />}
-          <View style={stylesStatic.legendRow}>
-            {Object.keys(WHO).map((o) => (
-              <View key={o} style={stylesStatic.legendItem}>
-                <View style={[stylesStatic.legendDot, { backgroundColor: whoColor(WHO[o]) }]} />
-                <Text style={{ fontSize: 11, color: colors.subtext }}>{o} · {WHO[o]}</Text>
-              </View>
-            ))}
-          </View>
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Hospital antibiogram — %S with isolate counts</Text>
-          {la ? <ActivityIndicator color={colors.primary} /> : (
-            <View>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false}>
-                <View>
-                  <View style={styles.heatRow}>
-                    <View style={styles.heatHeaderCell} />
-                    {stats?.drugs.map((d: string) => (
-                      <View key={d} style={styles.heatHeaderCell}><Text style={styles.heatHeaderText} numberOfLines={1}>{d}</Text></View>
-                    ))}
-                  </View>
-                  {stats?.organisms.map((org: string) => (
-                    <View key={org} style={styles.heatRow}>
-                      <View style={styles.heatHeaderCell}><Text style={styles.orgName} numberOfLines={1}>{org}</Text></View>
-                      {stats?.drugs.map((d: string) => {
-                        const c = stats.cells[org][d];
-                        const val = letter(c);
-                        return (
-                          <View key={d} style={[styles.heatCell, { backgroundColor: getSirColor(val) + "20" }]}>
-                            <Text style={[styles.heatCellText, { color: getSirColor(val) }]}>{val}</Text>
-                            <Text style={styles.heatN}>{c.n > 0 ? `n=${c.n}` : ""}</Text>
-                          </View>
-                        );
-                      })}
-                    </View>
-                  ))}
-                </View>
-              </ScrollView>
-              <Text style={styles.footnote}>Fewer than 30 isolates: interpret with caution (CLSI M39). %S shown in the empiric checker below.</Text>
-            </View>
-          )}
-        </View>
-
-        <View style={styles.card}>
-          <Text style={styles.cardTitle}>Empiric therapy checker (90% rule)</Text>
-          {la ? <ActivityIndicator color={colors.primary} /> : <EmpiricChecker stats={stats} colors={colors} styles={styles} />}
-        </View>
-
-        <TouchableOpacity style={styles.card} onPress={() => router.push("/consumption")}>
-          <Text style={styles.cardTitle}>Antibiotic use (WHO GLASS-AMC) →</Text>
-          <Text style={styles.footnote}>
-            AWaRe split, DDD per 100 patient-days and ward-level consumption. Open to record use and monthly denominators.
-          </Text>
-        </TouchableOpacity>
-      </View>
-    </ScrollView>
+      <Section title="Stratified resistance (age, sex, ward, origin)">
+        <Card>{ls ? <ActivityIndicator color={colors.primary} /> : <StratifiedCard data={stratified} colors={colors} styles={styles} />}</Card>
+      </Section>
+    </Screen>
   );
 }
+
 
 // Layout-only styles shared with chart legends (no colors)
 const stylesStatic = StyleSheet.create({
@@ -453,6 +367,8 @@ const stylesStatic = StyleSheet.create({
 function makeStyles(c: Palette) {
   return StyleSheet.create({
     container: { flex: 1, backgroundColor: c.background },
+    cols: { flexDirection: "row", flexWrap: "wrap", gap: 24 },
+    col: { flexGrow: 1, flexBasis: 300, flexShrink: 1, minWidth: 0 },
     header: { backgroundColor: c.surface, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: c.border },
     headerInner: { paddingHorizontal: 20, width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" },
     title: { fontSize: 22, fontWeight: "800", color: c.text },

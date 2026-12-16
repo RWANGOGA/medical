@@ -5,7 +5,8 @@ import {
   StyleSheet, Text, View, ScrollView, TouchableOpacity,
   ActivityIndicator, LayoutAnimation, Platform, UIManager,
 } from "react-native";
-import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { Screen } from "../../components/screen";
+import { PageHeader } from "../../components/ui";
 import { api } from "../../services/api";
 import { Palette } from "../../constants/branding";
 import { UGANDA_UCG_GUIDELINES } from "../../constants/uganda";
@@ -411,12 +412,11 @@ function stableId(input: string): string {
 // --- Main screen ---
 export default function GuidelinesScreen() {
   const { colors } = useTheme();
-  const insets = useSafeAreaInsets();
   const styles = useMemo(() => makeStyles(colors), [colors]);
 
   const { data: organisms, isLoading: lo } = useQuery({
-    queryKey: ["organisms"],
-    queryFn: api.getOrganisms,
+    queryKey: ["organisms-public"],
+    queryFn: api.getOrganismsPublic,
   });
   const { data: antibiotics, isLoading: la } = useQuery({
     queryKey: ["antibiotics"],
@@ -453,15 +453,8 @@ export default function GuidelinesScreen() {
       : colors.reserve;
 
   return (
-    <ScrollView style={styles.container} contentContainerStyle={{ paddingBottom: 90 }}>
-      <View style={[styles.header, { paddingTop: insets.top + 16 }]}>
-        <View style={styles.headerInner}>
-          <Text style={styles.title}>Clinical Guidelines</Text>
-          <Text style={styles.subtitle}>
-            Treatment protocols, pathogen profiles and antibiotic reference
-          </Text>
-        </View>
-      </View>
+    <Screen wide={false}>
+      <PageHeader title="Guidelines" subtitle="Uganda Clinical Guidelines 2023 first-line therapy, pathogen profiles and the antibiotic reference." />
 
         <View style={styles.column}>
           {/* Uganda first-line guidance */}
@@ -497,7 +490,9 @@ export default function GuidelinesScreen() {
                   <Text style={styles.orgGram}>{o.gram}</Text>
                 </View>
                 <View style={styles.badge}>
-                  <Text style={styles.badgeText}>{o.resistance_rate}% R</Text>
+                  <Text style={styles.badgeText}>
+                    {o.local?.isolates ? `Local ${o.local.pct_r}% R · n=${o.local.isolates}` : `Global est. ${o.resistance_rate}% R`}
+                  </Text>
                 </View>
               </View>
               <Text style={styles.importance}>{o.clinical_importance}</Text>
@@ -534,6 +529,6 @@ export default function GuidelinesScreen() {
           ))
         )}
       </View>
-    </ScrollView>
+    </Screen>
   );
 }

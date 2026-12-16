@@ -33,10 +33,35 @@ low-connectivity settings are never blocked.
 - **Stewardship reports** — in-app report (workload, AWaRe, GLASS data quality,
   antibiogram, high-resistance alerts) plus CSV export.
 - **Multi-language** — English, Luganda, Swahili via an in-app language switcher.
+- **Patient care record** — antibiotic courses with days of therapy, the 48–72 h
+  stewardship review (continue / narrow / IV→oral / escalate / stop), stop reason and
+  outcome, linked cultures with S/I/R, "organism resistant to active drug" alerts, and
+  discharge / transfer / death.
+- **Honest surveillance** — every trend, %R, antibiogram cell and alert is computed
+  from recorded first isolates and shown with its denominator; published global
+  estimates are labelled as reference only.
+- **Roles & verification** — doctors, nurses, pharmacists and laboratory staff
+  self-register with a licence number and stay *pending* until an administrator
+  approves them (Staff & approvals). Students get learning features only. Patient
+  data, lab entry, reports and the clinical discussion require a verified clinical
+  account; the discussion is scoped to the user's hospital.
 - **Privacy** — patient/lab data scoped to the caller's hospital plus own records;
   admins see all; per-user offline cache/queue so a second user on a shared
   device can never read the previous user's data.
 - **First-run onboarding tour** and friendly empty states throughout.
+
+## Navigation
+
+One shell draws all navigation (`mobile/src/components/shell.tsx`), driven by
+`mobile/src/constants/navigation.ts`: a grouped sidebar on desktop, a top bar plus
+four bottom tabs and "More" on phones. Each role gets its own home screen
+(public, student, pending, clinician/lab, admin).
+
+## Upgrading an existing deployment
+
+New columns (`patient.ward/status/outcome_note`, `user.approval_status/license_number`)
+are added automatically at start-up. Existing accounts keep `approval_status=approved`,
+so nobody is locked out; only new self-registrations start as `pending`.
 
 ## Tech stack
 

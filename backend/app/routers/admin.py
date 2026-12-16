@@ -3,10 +3,12 @@ from sqlmodel import Session, select
 from typing import Optional
 
 from app.db import get_session
-from app.models import User, Patient
+from app.models import LabResult, User, Patient
 from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/admin", tags=["Admin"])
+
+STAFF_ROLES = ["doctor", "nurse", "pharmacist", "lab_attendant", "student"]
 
 
 def require_admin(current_user: User = Depends(get_current_user)) -> User:
@@ -26,17 +28,27 @@ def admin_dashboard(
 ):
     """Admin dashboard statistics."""
     total_doctors = session.exec(
-        select(User).where(User.role.in_(["doctor", "lab_attendant"]))
+        select(User).where(User.role.in_(STAFF_ROLES))
     ).all()
     total_patients = session.exec(select(Patient)).all()
     active_doctors = [d for d in total_doctors if d.is_active]
     
+    hospitals = (
+        {d.hospital for d in total_doctors}
+        | {p.hospital for p in total_patients}
+        | {l.hospital for l in session.exec(select(LabResult)).all()}
+    )
+    hospitals.discard("")
+    hospitals.discard(None)
     return {
         "total_doctors": len(total_doctors),
         "active_doctors": len(active_doctors),
         "suspended_doctors": len(total_doctors) - len(active_doctors),
+        "pending_verification": sum((d.approval_status or "approved") == "pending" for d in total_doctors),
         "total_patients": len(total_patients),
-        "total_hospitals": len(set(d.hospital for d in total_doctors if d.hospital)),
+        "admitted_patients": sum((p.status or "admitted") == "admitted" for p in total_patients),
+        "total_lab_results": len(session.exec(select(LabResult)).all()),
+        "total_hospitals": len(hospitals),
     }
 
 
@@ -50,7 +62,7 @@ def list_all_doctors(
     admin: User = Depends(require_admin),
 ):
     """List all doctors with filtering and pagination."""
-    query = select(User).where(User.role.in_(["doctor", "lab_attendant"]))
+    query = select(User).where(User.role.in_(STAFF_ROLES))
     
     if search:
         query = query.where(
@@ -63,6 +75,8 @@ def list_all_doctors(
         query = query.where(User.is_active == True)
     elif status == "suspended":
         query = query.where(User.is_active == False)
+    elif status == "pending":
+        query = query.where(User.approval_status == "pending")
     
     # Order by most recent
     query = query.order_by(User.id.desc()).offset((page - 1) * limit).limit(limit)
@@ -80,6 +94,8 @@ def list_all_doctors(
                 "hospital": d.hospital,
                 "specialization": d.specialization,
                 "is_active": d.is_active,
+                "approval_status": d.approval_status or "approved",
+                "license_number": d.license_number or "",
                 "created_at": d.created_at,
             }
             for d in doctors
@@ -87,6 +103,39 @@ def list_all_doctors(
         "page": page,
         "limit": limit,
     }
+
+
+@router.put("/doctors/{doctor_id}/approve")
+def approve_staff(
+    doctor_id: int,
+    session: Session = Depends(get_session),
+    admin: User = Depends(require_admin),
+):
+    """Verify a self-registered clinician so they can access patient data."""
+    user = session.get(User, doctor_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    user.approval_status = "approved"
+    session.add(user)
+    session.commit()
+    return {"status": "approved", "doctor_id": doctor_id}
+
+
+@router.put("/doctors/{doctor_id}/reject")
+def reject_staff(
+    doctor_id: int,
+    session: Session = Depends(get_session),
+    admin: User = Depends(require_admin),
+):
+    user = session.get(User, doctor_id)
+    if not user:
+        raise HTTPException(status_code=404, detail="User not found")
+    if user.role == "admin":
+        raise HTTPException(status_code=403, detail="Cannot reject an administrator")
+    user.approval_status = "rejected"
+    session.add(user)
+    session.commit()
+    return {"status": "rejected", "doctor_id": doctor_id}
 
 
 @router.put("/doctors/{doctor_id}/suspend")
