@@ -151,9 +151,9 @@ def test_quality_endpoint_reports_duplicates_and_invasive_coverage(client, auth_
 def test_monthly_report_includes_data_quality_section(client, auth_headers):
     res = client.get("/api/v1/reports/monthly?hospital=Test%20Hospital", headers=auth_headers)
     assert res.status_code == 200
-    assert "SURVEILLANCE DATA QUALITY (WHO GLASS)" in res.text
-    assert "Repeat isolates excluded (GLASS)" in res.text
-    assert "ANTIBIOGRAM (S/I/R, first isolates)" in res.text
+    assert "DATA QUALITY (WHO GLASS)" in res.text
+    assert "Repeat isolates excluded" in res.text
+    assert "ANTIBIOGRAM: % susceptible (n), first isolates" in res.text
 
 
 def test_quality_indicators_handle_empty_input():

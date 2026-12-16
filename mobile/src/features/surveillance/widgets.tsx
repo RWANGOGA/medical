@@ -4,22 +4,37 @@ import { useQuery } from "@tanstack/react-query";
 import { useRouter } from "expo-router";
 import { api, Indicator, SurveillanceAlert } from "../../services/api";
 import { useTheme } from "../../context/ThemeContext";
-import { Callout, Chips, Grid, StatTile, Tone } from "../../components/ui";
+import { Callout, Grid, StatTile, Tone } from "../../components/ui";
+import { Select, SelectOption } from "../../components/select";
 
 const ALL = "All hospitals";
 
-/** Hospital filter shared by every surveillance view ("" means all). */
-export function HospitalPicker({ value, onChange }: { value: string; onChange: (h: string) => void }) {
+/**
+ * Hospital filter shared by every surveillance view ("" means all). A
+ * drop-down rather than a row of pills, so a network of many hospitals does
+ * not push the content down the page.
+ */
+export function HospitalPicker({ value, onChange, label = true }: { value: string; onChange: (h: string) => void; label?: boolean }) {
+  const { colors } = useTheme();
   const { data } = useQuery({ queryKey: ["hospitals", "all"], queryFn: () => api.getHospitals(false) });
-  const options = [ALL, ...(data ?? [])];
-  if (options.length <= 2) return null; // one hospital: nothing to choose
+  const hospitals = data ?? [];
+  if (hospitals.length <= 1) return null; // one hospital: nothing to choose
+  const options: SelectOption[] = [
+    { value: ALL, label: ALL, description: `${hospitals.length} facilities` },
+    ...hospitals.map((h) => ({ value: h, label: h })),
+  ];
   return (
-    <Chips
-      options={options}
-      value={value || ALL}
-      onChange={(h) => onChange(h === ALL ? "" : h)}
-    />
+    <View style={{ minWidth: 220, flexGrow: 1, flexBasis: 220 }}>
+      {label ? <Text style={{ fontSize: 12, fontWeight: "600", color: colors.subtext, marginBottom: 6 }}>Facility</Text> : null}
+      <Select value={value || ALL} options={options} onChange={(h) => onChange(h === ALL ? "" : h)}
+        searchable={hospitals.length > 6} title="Facility" accessibilityLabel="Facility" />
+    </View>
   );
+}
+
+/** A row of filters (drop-downs) that wraps on phones. */
+export function FilterRow({ children }: { children: React.ReactNode }) {
+  return <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 12, marginBottom: 16, alignItems: "flex-end" }}>{children}</View>;
 }
 
 const INDICATOR_META: Record<string, { icon: any; hint: string }> = {
@@ -42,12 +57,19 @@ export function formatIndicator(ind?: Indicator) {
 }
 
 /** The three headline GLASS-style indicators, each with its denominator. */
-export function IndicatorTiles({ hospital }: { hospital?: string }) {
+export function IndicatorTiles({ hospital, data: given, linkToResistance = true }: {
+  hospital?: string;
+  /** Pass precomputed indicators (e.g. for a report period) instead of fetching. */
+  data?: Record<string, Indicator>;
+  linkToResistance?: boolean;
+}) {
   const router = useRouter();
-  const { data } = useQuery({
+  const fetched = useQuery({
     queryKey: ["indicators", hospital ?? ""],
     queryFn: () => api.getIndicators(hospital || undefined),
+    enabled: !given,
   });
+  const data = given ?? fetched.data;
   const keys = ["esbl_ecoli", "mrsa", "cre"];
   return (
     <Grid columns={3} phoneColumns={1}>
@@ -65,7 +87,7 @@ export function IndicatorTiles({ hospital }: { hospital?: string }) {
                 ? `${ind.resistant} of ${ind.tested} isolates · ${INDICATOR_META[key].hint}`
                 : `No isolates tested yet · ${INDICATOR_META[key].hint}`
             }
-            onPress={() => router.push("/resistance")}
+            onPress={linkToResistance ? () => router.push("/resistance") : undefined}
           />
         );
       })}

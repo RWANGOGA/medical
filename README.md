@@ -68,11 +68,26 @@ installable PWA and as an Android app, and keeps working offline.
 - **Consumption** — DDD and days of therapy per 100 patient-days, AWaRe balance
   against the WHO ≥ 60 % Access target, Reserve use, ward and drug breakdowns.
   Courses on patient records are counted automatically.
-- **Stewardship report** — workload, indicators, antibiogram, high-resistance pairs,
-  data quality; CSV export.
+- **Stewardship report** — for a chosen period (drop-down), in five tabs: Summary
+  (headline numbers and key findings), Resistance (indicators, antibiogram, alerts only
+  when ≥ 10 first isolates are ≥ 50 % resistant), Consumption (DDD/DOT per 100
+  patient-days, AWaRe balance, top drugs), Stewardship (courses reviewed at 48–72 h,
+  indication documented, reviews overdue, courses > 7 days, Reserve courses) and Data
+  quality. The screen and the CSV come from one server function; print and CSV on web.
+- **Resistance dashboard** — indicators on top, then tabs: antibiogram, empiric checker
+  (an agent is "reliable" only at ≥ 90 % susceptible in ≥ 30 isolates), organisms &
+  trend, breakdown by age/sex/ward/origin, data quality.
 
-**Reference** — UCG 2023 guidelines, organism and antibiotic search with Uganda brand
-names, publications library (admin-curated).
+**Reference**
+- **Guidelines** — Uganda Clinical Guidelines 2023 regimens, each with its section and
+  page number so it can be checked in the source; searchable and filterable by
+  infection type; resistance-mechanism reference. Optional AI explanation for
+  signed-in users, generated only from the guideline text and labelled as AI.
+- **Search** — one box for patients (server-side: name, NIN, hospital number,
+  diagnosis), organisms (also short names like MRSA, E. coli, typhoid) and antibiotics
+  (generic, class, ATC code, Uganda brand names).
+- **Publications** — admin-curated library with search, category tabs, type and sort
+  drop-downs, paging, reader counts; admins add, edit, unpublish and delete.
 
 **Platform** — offline-first (cached reads, queued writes), English / Luganda /
 Swahili, light and dark themes, PWA install and Android APK, role-based navigation.
@@ -105,7 +120,7 @@ back to any completed step and nothing typed is lost.
 
 | Lab result flow | Record-use dropdown |
 |---|---|
-| ![Lab result step](docs/report/figures/lab_step4_results.png) | ![Dropdown](docs/report/figures/record_use_dropdown.png) |
+| ![Lab result step](docs/report/figures/c_lab_results.png) | ![Dropdown](docs/report/figures/record_use_dropdown.png) |
 
 ## How the numbers are calculated
 
@@ -192,7 +207,7 @@ EXPO_PUBLIC_API_URL=http://localhost:8010/api/v1 npx expo start --web
 ## Testing
 
 ```bash
-cd backend && python -m pytest -q          # 140 tests
+cd backend && python -m pytest -q          # 152 tests
 cd mobile  && npx tsc --noEmit && npx jest  # type-check + unit tests
 ```
 
@@ -234,6 +249,11 @@ as `pending`.
   names — and take name, sex, age and hospital from the patient record.
 - Clinical discussion history, presence and broadcasts are per hospital.
 - Every create / update / delete is written to the activity log.
+- Public surveillance hides wards and groups of fewer than 5 isolates in the breakdown.
+- Publication links must be `http(s)`; uploads are type- and size-checked; drafts are
+  hidden from readers.
+- The AI guideline explanation needs sign-in, accepts only catalogue ids and is
+  rate-limited; CSV exports neutralise spreadsheet formulas.
 - `.env` files are git-ignored; rotate the Neon password if it is ever exposed.
 
 ## Repository layout

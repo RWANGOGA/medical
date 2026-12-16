@@ -103,7 +103,7 @@ def test_invalid_age_is_rejected(client, auth_headers):
 
 def test_endpoint_returns_all_four_dimensions(client, auth_headers):
     _post_isolate(client, auth_headers)
-    body = client.get(f"{BASE}/antibiogram-stratified").json()
+    body = client.get(f"{BASE}/antibiogram-stratified", headers=auth_headers).json()
     assert set(body["dimensions"]) == {"age_group", "sex", "unit", "infection_origin"}
     assert body["total_isolates"] > 0
     assert "GLASS" in body["method"]
@@ -119,7 +119,7 @@ def test_isolate_appears_in_its_age_and_unit_group(client, auth_headers):
         susceptibility={"Nitrofurantoin": "R"},
     )
     body = client.get(
-        f"{BASE}/antibiogram-stratified?hospital=Strat%20Hospital"
+        f"{BASE}/antibiogram-stratified?hospital=Strat%20Hospital", headers=auth_headers
     ).json()
 
     age_group_row = next(
@@ -143,7 +143,7 @@ def test_isolate_appears_in_its_age_and_unit_group(client, auth_headers):
 def test_unknown_demographics_have_their_own_group(client, auth_headers):
     _post_isolate(client, auth_headers, age=None, sex="", unit="")
     body = client.get(
-        f"{BASE}/antibiogram-stratified?hospital=Strat%20Hospital"
+        f"{BASE}/antibiogram-stratified?hospital=Strat%20Hospital", headers=auth_headers
     ).json()
     unknown = next(
         g for g in body["dimensions"]["age_group"]["groups"] if g["key"] == "unknown"
@@ -173,3 +173,12 @@ def test_pure_stratify_function_handles_empty_input():
     assert all(
         dim["groups"] == [] for dim in body["dimensions"].values()
     )
+
+
+def test_public_view_hides_wards_and_tiny_cells(client, auth_headers):
+    _post_isolate(client, auth_headers, unit="ICU")
+    body = client.get(f"{BASE}/antibiogram-stratified").json()
+    assert "unit" not in body["dimensions"]
+    for dim in body["dimensions"].values():
+        for group in dim["groups"]:
+            assert all(c["n"] >= body["public_min_cell"] for c in group["cells"])

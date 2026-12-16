@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Depends
 from sqlmodel import Session, select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.db import get_session
 from app.routers.patients import _scope_to_hospital
@@ -11,7 +11,7 @@ router = APIRouter(prefix="/search", tags=["Search"])
 
 
 class SearchRequest(BaseModel):
-    query: str
+    query: str = Field(max_length=100)
 
 
 class PatientMatch(BaseModel):
@@ -22,6 +22,9 @@ class PatientMatch(BaseModel):
     hospital: str
     diagnosis: str
     national_id: str
+    hospital_number: str = ""
+    ward: str = ""
+    status: str = ""
 
 
 class SearchResponse(BaseModel):
@@ -35,24 +38,27 @@ def search_patients(
     session: Session = Depends(get_session),
     current_user: User = Depends(require_clinical_user),
 ):
-    q = payload.query.strip()
-    if not q:
+    q = " ".join(payload.query.split())
+    # Two characters minimum, so one keystroke cannot list every patient.
+    if len(q) < 2:
         return SearchResponse(patients=[], duplicate_warning=None)
 
-    # Use ilike for case-insensitive search (works in PostgreSQL and SQLite)
-    query_lower = f"%{q.lower()}%"
+    # Escape LIKE wildcards so "%" or "_" are matched literally instead of
+    # turning the search into "everything".
+    escaped = q.lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+    query_lower = f"%{escaped}%"
 
     # Same visibility rule as the patient list: own hospital (plus patients
     # the caller registered); administrators see the network.
     statement = _scope_to_hospital(
         select(Patient).where(
-            (Patient.name.ilike(query_lower)) |
-            (Patient.national_id.ilike(query_lower)) |
-            (Patient.hospital_number.ilike(query_lower)) |
-            (Patient.diagnosis.ilike(query_lower))
+            (Patient.name.ilike(query_lower, escape="\\")) |
+            (Patient.national_id.ilike(query_lower, escape="\\")) |
+            (Patient.hospital_number.ilike(query_lower, escape="\\")) |
+            (Patient.diagnosis.ilike(query_lower, escape="\\"))
         ),
         current_user,
-    ).limit(50)
+    ).order_by(Patient.id.desc()).limit(50)
 
     patients = session.exec(statement).all()
 
@@ -76,6 +82,9 @@ def search_patients(
                 hospital=p.hospital,
                 diagnosis=p.diagnosis,
                 national_id=p.national_id or "",
+                hospital_number=p.hospital_number or "",
+                ward=p.ward or "",
+                status=p.status or "",
             )
             for p in patients
         ],

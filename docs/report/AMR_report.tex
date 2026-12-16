@@ -41,7 +41,7 @@ Tel: +256\,704\,346\,800}}
 \maketitle
 
 \begin{abstract}
-Antimicrobial resistance (AMR) was associated with an estimated 4.95 million deaths in 2019, with the heaviest burden in sub-Saharan Africa. Hospitals in Uganda that want to act on it need three things at the bedside and in the laboratory: a reliable record of which organisms are resistant to which drugs, a measure of how much of each antibiotic is being used, and guidance that turns both into a treatment choice. This report describes AMR, a cross-platform application (Android, iOS and web) built with Expo and React Native on the client and FastAPI with PostgreSQL on the server. The system links every laboratory result to a registered patient, applies the WHO GLASS first-isolate rule, computes local antibiograms and the WHO resistance indicators (third-generation-cephalosporin-resistant \textit{E.~coli}, MRSA and carbapenem-resistant Enterobacterales), and measures consumption in WHO defined daily doses (DDD) and days of therapy per 100 patient-days with the AWaRe breakdown. A clinical decision support module combines these data with the Uganda Clinical Guidelines. Long data-entry tasks were redesigned as step-by-step wizards that run inside a constant navigation shell, with searchable drop-down lists replacing free text. The backend is covered by 140 automated tests. The report documents the design, the data model, the calculations, every main screen and the evaluation, and closes with the limitations that remain.
+Antimicrobial resistance (AMR) was associated with an estimated 4.95 million deaths in 2019, with the heaviest burden in sub-Saharan Africa. Hospitals in Uganda that want to act on it need three things at the bedside and in the laboratory: a reliable record of which organisms are resistant to which drugs, a measure of how much of each antibiotic is being used, and guidance that turns both into a treatment choice. This report describes AMR, a cross-platform application (Android, iOS and web) built with Expo and React Native on the client and FastAPI with PostgreSQL on the server. The system links every laboratory result to a registered patient, applies the WHO GLASS first-isolate rule, computes local antibiograms and the WHO resistance indicators (third-generation-cephalosporin-resistant \textit{E.~coli}, MRSA and carbapenem-resistant Enterobacterales), and measures consumption in WHO defined daily doses (DDD) and days of therapy per 100 patient-days with the AWaRe breakdown. A clinical decision support module combines these data with the Uganda Clinical Guidelines. Long data-entry tasks were redesigned as step-by-step wizards that run inside a constant navigation shell, with searchable drop-down lists replacing free text. The backend is covered by 152 automated tests. The report documents the design, the data model, the calculations, every main screen and the evaluation, and closes with the limitations that remain.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -53,7 +53,7 @@ antimicrobial resistance, antimicrobial stewardship, WHO GLASS, AWaRe, defined d
 %=====================================================================
 Bacterial AMR was associated with 4.95 million deaths and directly caused 1.27 million deaths in 2019, and the all-age death rate attributable to resistance was highest in western sub-Saharan Africa \cite{murray2022burden}. The World Health Organization (WHO) asks countries to measure two things to fight it: resistance in common bacteria through the Global Antimicrobial Resistance and Use Surveillance System (GLASS) \cite{who2023glass}, and antibiotic use through the AWaRe (Access, Watch, Reserve) classification, with a target of at least 60\% of consumption coming from Access antibiotics \cite{who2023aware}.
 
-In many Ugandan hospitals these data live on paper laboratory registers and ward treatment charts. Results are rarely aggregated, so prescribers choose empirical therapy without knowing local susceptibility, and stewardship teams cannot see whether Watch and Reserve antibiotics are overused. The application described here, called simply \emph{AMR}, was built to close that gap. It started as a prototype named ``Steward AMR'' and was rebuilt into a complete clinical application during this work.
+In many Ugandan hospitals these data live on paper laboratory registers and ward treatment charts. Results are rarely aggregated, so prescribers choose empirical therapy without knowing local susceptibility, and stewardship teams cannot see whether Watch and Reserve antibiotics are overused. The application described here, called simply \emph{AMR}, was built to close that gap. It started as a prototype named ``Steward AMR'' and was rebuilt into a complete clinical application during this work. The system is live at \url{https://rwangoga.github.io/medical/}.
 
 The contributions of this report are:
 \begin{itemize}
@@ -73,7 +73,7 @@ GLASS reports the proportion of resistant isolates per pathogen and antibiotic, 
 The WHO Collaborating Centre for Drug Statistics Methodology assigns each antibiotic an Anatomical Therapeutic Chemical (ATC) code and a defined daily dose (DDD), the assumed average maintenance dose per day for the main indication in adults \cite{whocc2025atc}. Several DDDs were changed in 2019, for example oral amoxicillin from 1\,g to 1.5\,g and parenteral ampicillin from 2\,g to 6\,g \cite{whocc2019alter}. Hospital use is normally expressed per 100 patient-days, and the WHO point prevalence survey method groups the reason for each prescription into standard indication categories \cite{who2018pps}.
 
 \subsection{Local guidance}
-The Uganda Clinical Guidelines 2023 \cite{moh2023ucg} set the first-line regimens used by the decision support module. Where the guidelines are silent on resistant organisms, the module follows trial evidence; for example, piperacillin-tazobactam was inferior to meropenem for bloodstream infection caused by ceftriaxone-resistant \textit{E.~coli} or \textit{K.~pneumoniae} \cite{harris2018merino}.
+The Uganda Clinical Guidelines 2023 \cite{moh2023ucg} set the first-line regimens shown on the Guidelines screen and used by the decision support module. Where the guidelines are silent on resistant organisms, the module follows trial evidence; for example, piperacillin-tazobactam was inferior to meropenem for bloodstream infection caused by ceftriaxone-resistant \textit{E.~coli} or \textit{K.~pneumoniae} \cite{harris2018merino}.
 
 %=====================================================================
 \section{System Design}
@@ -259,8 +259,47 @@ Fig.~\ref{fig:cds} shows the decision support screen for a carbapenemase- and ES
 \label{fig:cds}
 \end{figure}
 
-\subsection{Administration and reporting}
-Administrators approve or reject pending clinicians after checking the licence number (Fig.~\ref{fig:staff}), and see pending counts on their home screen. The reports screen exports surveillance and consumption summaries as CSV files for the hospital stewardship committee and for national reporting.
+\subsection{Stewardship report}
+The stewardship report (Fig.~\ref{fig:report}) summarises a chosen period for the hospital antimicrobial stewardship committee. The prototype reported all data ever entered, raised a high-resistance alert from a single isolate, printed the most common S/I/R letter instead of a percentage in its export, and described the formulary (how many antibiotics are Access) rather than actual use. We rebuilt it around one server function that feeds both the screen and the CSV export, so the two cannot disagree. The user picks a period from a drop-down (this month, last 3 months, last year, and so on), and the report splits into five tabs: \emph{Summary} (headline numbers and key findings written as actions), \emph{Resistance} (indicators and the antibiogram for the period, with alerts only when at least 10 first isolates are at least 50\% resistant), \emph{Consumption} (DDD and DOT per 100 patient-days, AWaRe balance and top antibiotics, from the same engine as the consumption dashboard), \emph{Stewardship} (courses started, the share reviewed at 48--72 hours and with a documented indication, reviews overdue now, courses longer than seven days and every Reserve course started) and \emph{Data quality}. Text written by users is neutralised before it enters the CSV so that a spreadsheet cannot execute it as a formula. On the web the report can be printed or downloaded.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_report2.png}
+\caption{Stewardship report, Summary tab: period drop-down, headline numbers, key findings written as actions, and the WHO indicators for the period.}
+\label{fig:report}
+\end{figure*}
+
+\subsection{Reference screens: guidelines, search and publications}
+While checking the Guidelines screen against the source we found that several summaries labelled ``Uganda Clinical Guidelines 2023'' did not match it. For example, the app gave ceftriaxone as first-line for adult septicaemia, where the guideline gives gentamicin with cloxacillin or chloramphenicol, and azithromycin or ceftriaxone for typhoid, where the guideline gives ciprofloxacin \cite{moh2023ucg}. Every entry was rewritten from the guideline itself and now shows its section and page so a clinician can open the source (Fig.~\ref{fig:guidelines}); where the guideline has no regimen, as for hospital-acquired pneumonia, the screen says so. The optional AI explanation is now generated only for a catalogue entry, for signed-in users, with a cache and a rate limit, and is labelled as AI-generated.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\columnwidth]{c_guidelines.png}
+\caption{Guidelines: each regimen cites the UCG 2023 section and page, with first-line and alternative drugs.}
+\label{fig:guidelines}
+\end{figure}
+
+The Search screen previously filtered only the first page of patients on the phone, so patients beyond it could not be found. It now queries the server, which escapes wildcard characters and needs at least two characters, and matches organism short names (``MRSA'', ``E.~coli'', ``typhoid''), drug classes, ATC codes and Uganda brand names (Fig.~\ref{fig:search}). The Publications library gained server-side search, type and sort drop-downs, category tabs, paging, and editing and unpublishing for administrators. Links are accepted only if they start with \texttt{http} or \texttt{https}, because a \texttt{javascript:} link would run in the reader's browser. Delete actions used a dialog that React Native Web ignores, so deleting never worked on the web; a cross-platform confirmation replaced it here and on the staff, consumption and chat screens.
+
+\begin{figure}[!htb]
+\centering
+\includegraphics[width=\columnwidth]{c_search.png}
+\caption{Search: one box for patients, organisms (by short name) and antibiotics, with a count per tab.}
+\label{fig:search}
+\end{figure}
+
+\subsection{Resistance dashboard}
+The resistance screen had seven panels on one page. It now shows the three indicators at the top and splits the rest into tabs (antibiogram, empiric checker, organisms and trend, breakdown, data quality), loading each tab's data only when it is opened. The empiric checker (Fig.~\ref{fig:empiric}) assumed that \textit{E.~coli} data existed and failed when there were none; it now picks an organism from a drop-down and calls an agent ``reliable'' only when it reaches 90\% susceptibility in at least 30 isolates. In the public view, wards and groups of fewer than five isolates are hidden from the breakdown so a small group cannot point to a patient.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_res_empiric.png}
+\caption{Resistance dashboard with tabs. The empiric checker separates reliable options (at least 90\% susceptible in 30 or more isolates) from estimates based on too few isolates.}
+\label{fig:empiric}
+\end{figure*}
+
+\subsection{Administration}
+Administrators approve or reject pending clinicians after checking the licence number (Fig.~\ref{fig:staff}), and see pending counts on their home screen.
 
 \begin{figure*}[!t]
 \centering
@@ -284,7 +323,7 @@ Fig.~\ref{fig:phones} shows the same features on a 390\,px phone screen. The bot
 \section{Testing and Evaluation}
 %=====================================================================
 \subsection{Automated tests}
-The backend has 140 tests written with pytest that run against an in-memory SQLite database (Table~\ref{tab:tests}). They check the calculations with hand-worked values (for example that ceftriaxone 2\,g once daily equals 1.00 DDD per day), the security rules (role checks, hospital scoping, pending accounts) and the regressions fixed during this work. The client has 18 Jest tests and passes the TypeScript compiler with no errors.
+The backend has 152 tests written with pytest that run against an in-memory SQLite database (Table~\ref{tab:tests}). They check the calculations with hand-worked values (for example that ceftriaxone 2\,g once daily equals 1.00 DDD per day), the security rules (role checks, hospital scoping, pending accounts) and the regressions fixed during this work. The client has 20 Jest tests and passes the TypeScript compiler with no errors.
 
 \begin{table}[!t]
 \caption{Backend test suite by area}
@@ -297,10 +336,11 @@ The backend has 140 tests written with pytest that run against an in-memory SQLi
 Dashboard, indicators, antibiogram, surveillance & 38 \\ \hline
 Antibiotic consumption (DDD, DOT, AWaRe) & 18 \\ \hline
 Decision support & 15 \\ \hline
-Patients, identity, stratification, search & 33 \\ \hline
+Patients, identity, stratification, search & 34 \\ \hline
+Report, guidelines, publications, search & 11 \\ \hline
 Authentication, roles, administration, security & 33 \\ \hline
 Audit and assistant & 3 \\ \hline
-\textbf{Total} & \textbf{140} \\ \hline
+\textbf{Total} & \textbf{152} \\ \hline
 \end{tabular}
 \end{table}
 
@@ -325,6 +365,11 @@ Search and chat across all hospitals & Scoped to the user's hospital \\ \hline
 Sex stored as M, F, male, Female & Normalised to one vocabulary \\ \hline
 Carbapenemase producer still offered piperacillin-tazobactam & All beta-lactams excluded; ESBL bloodstream rule added \\ \hline
 Long single-page forms & Wizards with drop-down lists \\ \hline
+Guideline summaries labelled UCG 2023 did not match the UCG & Regimens re-checked against the source, with section and page \\ \hline
+AI guideline endpoint open to anyone, any text & Sign-in, catalogue ids only, cache and rate limit \\ \hline
+Report covered all time; one isolate could raise an alert & Period filter; alerts need at least 10 isolates \\ \hline
+Publication links accepted \texttt{javascript:} & Only http(s) links accepted \\ \hline
+Delete buttons did nothing on the web & Cross-platform confirmation \\ \hline
 \end{tabular}
 \end{table}
 
@@ -341,8 +386,8 @@ The DDD table covers the antibiotics in the local formulary and must be updated 
 %=====================================================================
 We rebuilt a prototype into AMR, an application that links laboratory results, patients and antibiotic courses, and turns them into resistance indicators, consumption rates and treatment advice that follow WHO and CLSI methods. The main lesson was that correctness depends as much on the interface as on the formulas: most wrong numbers in the prototype came from free text and missing links in data entry. Step-by-step wizards and drop-down lists inside a constant navigation shell made the right entry the easy one.
 
-\section*{Source Code}
-The source code, this report and its figures are available at \url{https://github.com/RWANGOGA/medical}.
+\section*{Availability}
+The live web application is available at \url{https://rwangoga.github.io/medical/}. The Android APK is built automatically on every release. The source code, this report and its figures are available at \url{https://github.com/RWANGOGA/medical}.
 
 \bibliographystyle{IEEEtran}
 \bibliography{references}

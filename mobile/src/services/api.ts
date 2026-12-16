@@ -394,6 +394,14 @@ export interface ReviewDue {
   review_state: "due" | "overdue";
 }
 
+export type ReportParams = { hospital?: string; from?: string; to?: string };
+
+export type GuidelineRegimen = { setting: string; first_line: string[]; alternatives: string[] };
+export type Guideline = {
+  id: string; title: string; syndrome: string; source: string; year: number; section: string; pages: string;
+  summary: string; regimens: GuidelineRegimen[]; notes: string[]; tags: string[];
+};
+
 export const api = {
   // Core Data
   getOrganisms: () => request<any[]>("/organisms/"),
@@ -448,23 +456,29 @@ export const api = {
   getAuditLogs: (limit = 100) => request<any[]>(`/audit/?limit=${limit}`),
 
   // Feature 5: Report export (public endpoint)
-  reportUrl: (hospital?: string) =>
-    `${BASE_URL}/reports/monthly${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`,
+  reportQuery: (p: ReportParams = {}) => {
+    const q = new URLSearchParams();
+    if (p.hospital) q.set("hospital", p.hospital);
+    if (p.from) q.set("from_date", p.from);
+    if (p.to) q.set("to_date", p.to);
+    const str = q.toString();
+    return str ? `?${str}` : "";
+  },
+  reportUrl: (p: ReportParams = {}) => `${BASE_URL}/reports/monthly${api.reportQuery(p)}`,
   /** Authenticated CSV download (web): the report is not a public file. */
-  downloadReportCsv: async (hospital?: string) => {
+  downloadReportCsv: async (p: ReportParams = {}) => {
     const token = await getStoredToken();
-    const res = await fetch(api.reportUrl(hospital), { headers: token ? { Authorization: `Bearer ${token}` } : {} });
+    const res = await fetch(api.reportUrl(p), { headers: token ? { Authorization: `Bearer ${token}` } : {} });
     if (!res.ok) throw new ApiError("Could not download the report", res.status);
-    const blob = await res.blob();
     if (typeof document === "undefined") throw new ApiError("Download is available on the web app", 400);
+    const blob = await res.blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `steward-amr-report-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `amr-stewardship-report-${p.from ?? ""}-${p.to ?? new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     URL.revokeObjectURL(a.href);
   },
-  getReportSummary: (hospital?: string) =>
-    request<any>(`/reports/summary${hospital ? `?hospital=${encodeURIComponent(hospital)}` : ""}`),
+  getReportSummary: (p: ReportParams = {}) => request<any>(`/reports/summary${api.reportQuery(p)}`),
   // AI Assistant
   sendAssistantMessage: (messages: any) =>
     request<{ reply: string }>("/assistant/chat", { method: "POST", body: JSON.stringify({ messages }) }),
@@ -505,6 +519,7 @@ export const api = {
   recordAmcActivity: (payload: any) =>
     request<any>("/amc/activity", { method: "POST", body: JSON.stringify(payload) }),
   getGuidelinesPublic: () => request<any[]>("/dashboard/guidelines-public"),
+  getGuidelines: () => request<Guideline[]>("/guidelines"),
   getMechanisms: () => request<any>("/dashboard/mechanisms"),
 
   // Laboratory
@@ -517,14 +532,8 @@ export const api = {
   getChatMessages: () => request<any[]>("/chat/messages"),
 
   // Guideline AI expansion
-  expandGuideline: (payload: {
-    id: string;
-    title: string;
-    summary: string;
-    source: string;
-    year: number;
-  }) =>
-    request<any>("/guidelines/expand", { method: "POST", body: JSON.stringify(payload) }),
+  expandGuideline: (id: string) =>
+    request<any>("/guidelines/expand", { method: "POST", body: JSON.stringify({ id }) }),
 
   // Fast AI antibiotic summary
   summarizeAntibiotic: (id: string) =>
@@ -567,8 +576,16 @@ getAntibiogramStats: (hospital?: string) =>
     }),
 
   // Publications endpoints
-  getPublications: (page = 1, limit = 20, category?: string) =>
-    request<any>(`/publications/?page=${page}&limit=${limit}${category ? `&category=${category}` : ""}`),
+  getPublications: (p: { page?: number; limit?: number; category?: string; type?: string; search?: string; sort?: string; drafts?: boolean } = {}) => {
+    const q = new URLSearchParams({ page: String(p.page ?? 1), limit: String(p.limit ?? 20) });
+    if (p.category) q.set("category", p.category);
+    if (p.type) q.set("content_type", p.type);
+    if (p.search?.trim()) q.set("search", p.search.trim());
+    if (p.sort) q.set("sort", p.sort);
+    if (p.drafts) q.set("include_drafts", "true");
+    return request<any>(`/publications/?${q.toString()}`);
+  },
+  openPublication: (id: number) => request<any>(`/publications/${id}/open`, { method: "POST" }),
   getPublication: (id: number) => request<any>(`/publications/${id}`),
   getAdminPublications: (page = 1, limit = 20) =>
     request<any>(`/publications/admin/list?page=${page}&limit=${limit}`),

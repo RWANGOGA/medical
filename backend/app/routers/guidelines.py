@@ -1,15 +1,42 @@
+"""Treatment guidelines and their optional AI explanation.
+
+The catalogue is served from ``app.data.guidelines`` (checked against the
+Uganda Clinical Guidelines 2023). The AI explanation is only ever generated
+for a catalogue entry: the client sends an id, never free text, so the paid
+model cannot be used as a general-purpose chatbot and cannot be steered into
+contradicting the guideline. Results are cached per guideline and each user
+is rate limited.
+"""
+
+import json
+import logging
+import os
+import threading
+import time
+from collections import defaultdict, deque
+from typing import List, Optional
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional
-import os
-import json
-import hashlib
-from groq import Groq
+
+from app.data.guidelines import GUIDELINES
+from app.models import User
+from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/guidelines", tags=["Clinical Guidelines"])
+log = logging.getLogger(__name__)
+
+AI_NOTICE = (
+    "AI-generated explanation of the guideline above. It may contain errors. "
+    "The Uganda Clinical Guidelines regimen shown on this card takes precedence."
+)
+RATE_LIMIT = 15          # explanations per user
+RATE_WINDOW = 60 * 60    # per hour
+_cache: dict[str, dict] = {}
+_calls: dict[int, deque] = defaultdict(deque)
+_lock = threading.Lock()
 
 
-# --- Pydantic models for strict structured output ---
 class Section(BaseModel):
     heading: str
     body: str
@@ -25,79 +52,104 @@ class ExpandedGuideline(BaseModel):
     escalation_criteria: Section
     evidence_base: Section
     key_references: List[str]
+    ai_generated: bool = True
+    notice: str = AI_NOTICE
 
 
 class ExpandRequest(BaseModel):
     id: str
-   
-    title: str
-    summary: str
-    source: str
-    year: int
 
 
-EXPANSION_SYSTEM_PROMPT = """You are a clinical reference author for a peer-reviewed antimicrobial stewardship textbook used by infectious disease physicians and hospital pharmacists.
+SYSTEM_PROMPT = """You explain antibiotic treatment guidance to clinicians in Uganda.
 
-You are expanding a brief guideline summary into a comprehensive clinical reference chapter. Your output must read like UpToDate, Sanford Guide, or IDSA official guidance — authoritative, precise, and clinically rigorous.
+You are given one guideline from the Uganda Clinical Guidelines 2023, with its exact regimens.
+Rules:
+- Never change, add or contradict a drug, dose, route, frequency or duration given in the guideline.
+- When you mention therapy, repeat the guideline regimen exactly. Do not introduce other antibiotics as first-line.
+- You may explain the clinical context, diagnosis, monitoring, when to escalate and stewardship points (culture before antibiotics, review at 48-72 hours, de-escalation).
+- If something is not covered by the guideline, say so instead of inventing it.
+- Formal clinical English. No emojis.
 
-STYLE RULES:
-- Use formal medical prose. No casual language, no emojis, no conversational tone.
-- Prefer specific drug names, doses, routes, and durations over vague statements.
-- Cite mechanism of action when clinically relevant.
-- Include microbiological rationale (e.g., resistance mechanisms, inoculum effect, post-antibiotic effect).
-- Reference established guidelines (IDSA, WHO, ESCMID, local MoH) as the evidence base.
-- Use precise clinical terminology: "empirical therapy", "de-escalation", "source control", "pharmacokinetic/pharmacodynamic targets".
-- Avoid hedging phrases like "might be considered" when evidence is strong.
-
-OUTPUT FORMAT:
-Return ONLY valid JSON matching this schema — no markdown, no prose outside the JSON.
-
-{
-  "clinical_context": {"heading": "...", "body": "...", "bullets": ["..."] or null},
-  "diagnostic_approach": {"heading": "...", "body": "...", "bullets": [...]},
-  "first_line_therapy": {"heading": "...", "body": "...", "bullets": [...]},
-  "alternatives": {"heading": "...", "body": "...", "bullets": [...]},
-  "monitoring": {"heading": "...", "body": "...", "bullets": [...]},
-  "escalation_criteria": {"heading": "...", "body": "...", "bullets": [...]},
-  "evidence_base": {"heading": "...", "body": "...", "bullets": null},
-  "key_references": ["Reference 1", "Reference 2", "Reference 3"]
-}
+Return ONLY JSON with this shape:
+{"clinical_context": {"heading": "...", "body": "...", "bullets": [...] or null},
+ "diagnostic_approach": {...}, "first_line_therapy": {...}, "alternatives": {...},
+ "monitoring": {...}, "escalation_criteria": {...}, "evidence_base": {...},
+ "key_references": ["Uganda Clinical Guidelines 2023, section ..."]}
 """
 
 
-def _build_user_prompt(payload: ExpandRequest) -> str:
-    return (
-        f"Guideline title: {payload.title}\n"
-        f"Source: {payload.source} ({payload.year})\n"
-        f"Brief summary: {payload.summary}\n\n"
-        "Expand this into a full clinical reference chapter following the required schema."
-    )
+def _find(guideline_id: str) -> dict:
+    for g in GUIDELINES:
+        if g["id"] == guideline_id:
+            return g
+    raise HTTPException(status_code=404, detail="Guideline not found.")
+
+
+@router.get("")
+@router.get("/")
+def list_guidelines():
+    """Public catalogue of verified guideline entries."""
+    return GUIDELINES
+
+
+@router.get("/{guideline_id}")
+def get_guideline(guideline_id: str):
+    return _find(guideline_id)
+
+
+def _check_rate(user_id: int) -> None:
+    now = time.monotonic()
+    with _lock:
+        calls = _calls[user_id]
+        while calls and now - calls[0] > RATE_WINDOW:
+            calls.popleft()
+        if len(calls) >= RATE_LIMIT:
+            raise HTTPException(status_code=429, detail="Too many explanations requested. Try again later.")
+        calls.append(now)
+
+
+def _prompt(g: dict) -> str:
+    lines = [f"Guideline: {g['title']}", f"Source: {g['source']}, section {g['section']}, pages {g['pages']}", ""]
+    for r in g["regimens"]:
+        lines.append(f"Setting: {r['setting']}")
+        lines += [f"  First line: {x}" for x in r["first_line"]]
+        lines += [f"  Alternative: {x}" for x in r["alternatives"]]
+    lines += [f"Note: {n}" for n in g.get("notes", [])]
+    return "\n".join(lines)
 
 
 @router.post("/expand", response_model=ExpandedGuideline)
-def expand_guideline(payload: ExpandRequest):
+def expand_guideline(payload: ExpandRequest, current_user: User = Depends(get_current_user)):
+    guideline = _find(payload.id)
+    if guideline["id"] in _cache:
+        return _cache[guideline["id"]]
+
     api_key = os.getenv("GROQ_API_KEY")
     if not api_key:
-        raise HTTPException(status_code=503, detail="AI service not configured")
-
-    client = Groq(api_key=api_key)
-    model = os.getenv("GROQ_MODEL", "openai/gpt-oss-20b")
+        raise HTTPException(status_code=503, detail="The AI explanation is not available on this server.")
+    _check_rate(current_user.id)
 
     try:
-        completion = client.chat.completions.create(
-            model=model,
-            temperature=0.2,  # Low temp for factual clinical content
-            max_completion_tokens=4000,
+        from groq import Groq
+
+        completion = Groq(api_key=api_key).chat.completions.create(
+            model=os.getenv("GROQ_MODEL", "openai/gpt-oss-20b"),
+            temperature=0.2,
+            max_completion_tokens=3000,
             response_format={"type": "json_object"},
             messages=[
-                {"role": "system", "content": EXPANSION_SYSTEM_PROMPT},
-                {"role": "user", "content": _build_user_prompt(payload)},
+                {"role": "system", "content": SYSTEM_PROMPT},
+                {"role": "user", "content": _prompt(guideline)},
             ],
         )
-        raw = completion.choices[0].message.content
-        parsed = json.loads(raw)
-        return ExpandedGuideline(**parsed)
-    except json.JSONDecodeError as e:
-        raise HTTPException(status_code=502, detail=f"AI returned malformed JSON: {e}")
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Expansion failed: {str(e)}")
+        result = ExpandedGuideline(**json.loads(completion.choices[0].message.content)).model_dump()
+    except HTTPException:
+        raise
+    except Exception:  # model, network or schema failure: log, don't leak internals
+        log.exception("Guideline explanation failed for %s", guideline["id"])
+        raise HTTPException(status_code=502, detail="The AI explanation could not be generated. Try again later.")
+
+    result["ai_generated"] = True
+    result["notice"] = AI_NOTICE
+    _cache[guideline["id"]] = result
+    return result

@@ -104,7 +104,7 @@ def test_monthly_report_is_scoped_to_the_caller(client, auth_headers):
     res = client.get("/api/v1/reports/monthly", headers=auth_headers)
     assert res.status_code == 200
     body = res.text
-    assert "AMR STEWARDSHIP MONTHLY REPORT" in body
+    assert "AMR STEWARDSHIP REPORT" in body
     # The caller is a Test Hospital clinician, so other sites must not appear.
     assert "Remote Regional Hospital" not in body
     assert "RECENT ACTIVITY" not in body

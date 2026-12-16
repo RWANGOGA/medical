@@ -13,6 +13,8 @@ from app.services.auth import get_current_user, get_optional_user
 from app.services.surveillance import quality_indicators
 from app.services.stratification import stratify
 
+PUBLIC_MIN_CELL = 5
+
 router = APIRouter(prefix="/dashboard", tags=["Surveillance Dashboard"])
 
 
@@ -173,16 +175,9 @@ def get_antibiotics_public(session: Session = Depends(get_session)):
 
 @router.get("/guidelines-public", response_model=list)
 def get_guidelines_public():
-    return [
-        {"title": "Empirical management of complicated UTI", "source": "WHO", "year": 2024,
-         "summary": "Recommends culture-directed therapy where possible; discourages empirical fluoroquinolone use where local resistance exceeds 20%."},
-        {"title": "Management of MRSA skin and soft tissue infection", "source": "IDSA", "year": 2023,
-         "summary": "Vancomycin or linezolid for invasive disease; clindamycin acceptable for susceptible, non-severe cases with negative D-test."},
-        {"title": "Empirical therapy for hospital-acquired pneumonia", "source": "Uganda Clinical Guidelines", "year": 2023,
-         "summary": "Piperacillin-tazobactam or meropenem recommended where Pseudomonas risk factors are present, guided by local antibiogram."},
-        {"title": "Carbapenem-sparing strategies for ESBL infection", "source": "Hospital Antimicrobial Stewardship Protocol", "year": 2025,
-         "summary": "Piperacillin-tazobactam may be considered for lower-severity ESBL UTI; carbapenems reserved for bacteremia or severe sepsis."},
-    ]
+    """Kept for older app builds; the catalogue now lives in /guidelines."""
+    from app.data.guidelines import legacy_summary
+    return legacy_summary()
 
 
 @router.get("/mechanisms")
@@ -242,6 +237,7 @@ def get_antibiogram_stratified(
     hospital: Optional[str] = Query(None),
     include_duplicates: bool = Query(False, description="Include repeat isolates (not recommended)"),
     session: Session = Depends(get_session),
+    viewer: Optional[User] = Depends(get_optional_user),
 ):
     """Antibiograms split by age, sex, ward and infection origin.
 
@@ -254,4 +250,13 @@ def get_antibiogram_stratified(
         lab_results = [l for l in lab_results if l.hospital == hospital]
     if not include_duplicates:
         lab_results = first_isolates(lab_results)
-    return stratify(lab_results, organism_names(session))
+    data = stratify(lab_results, organism_names(session))
+    if viewer is None:
+        # Public view: a ward x age x sex cell with one or two isolates can
+        # point to an identifiable patient, so hide wards and very small cells.
+        data["dimensions"].pop("unit", None)
+        for dim in data["dimensions"].values():
+            for group in dim["groups"]:
+                group["cells"] = [c for c in group.get("cells", []) if c.get("n", 0) >= PUBLIC_MIN_CELL]
+        data["public_min_cell"] = PUBLIC_MIN_CELL
+    return data

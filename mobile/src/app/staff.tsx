@@ -9,6 +9,7 @@ import { Badge, Button, Card, Chips, EmptyState, ErrorState, Input, LoadingState
 import { Row } from "../features/home/ClinicianHome";
 import { ROLE_LABEL } from "../constants/navigation";
 import { formatUgandaDate } from "../constants/uganda";
+import { confirmAction } from "../utils/confirm";
 
 const FILTERS = ["pending", "active", "suspended", "all"] as const;
 const FILTER_LABEL: Record<string, string> = { pending: "Awaiting verification", active: "Active", suspended: "Suspended", all: "Everyone" };
@@ -35,11 +36,11 @@ export default function StaffScreen() {
     }
   };
 
-  const confirmDelete = (d: any) =>
-    Alert.alert("Delete account", `Permanently delete ${d.full_name}? Their patient records are kept.`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: () => act(() => api.deleteAdminDoctor(d.id)) },
-    ]);
+  const confirmDelete = async (d: any) => {
+    if (await confirmAction("Delete account", `Permanently delete ${d.full_name}? Their patient records are kept.`, "Delete")) {
+      act(() => api.deleteAdminDoctor(d.id));
+    }
+  };
 
   const staff: any[] = q.data?.doctors ?? [];
 

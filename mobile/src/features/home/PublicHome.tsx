@@ -149,7 +149,7 @@ export function PublicHome() {
 }
 
 function HospitalPickerCompact(props: { value: string; onChange: (h: string) => void }) {
-  return <View style={{ maxWidth: 640 }}><HospitalPicker {...props} /></View>;
+  return <View style={{ width: 260 }}><HospitalPicker {...props} label={false} /></View>;
 }
 
 function Shortcut({ icon, title, text, route }: { icon: any; title: string; text: string; route: string }) {

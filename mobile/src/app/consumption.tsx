@@ -14,6 +14,7 @@ import { PatientDaysForm, monthLabel, monthsBack } from "../features/consumption
 import { navRole } from "../constants/navigation";
 import { formatUgandaDate } from "../constants/uganda";
 import type { Palette } from "../constants/branding";
+import { confirmAction } from "../utils/confirm";
 
 const PERIODS = ["3m", "12m", "all"] as const;
 const PERIOD_LABEL: Record<string, string> = { "3m": "Last 3 months", "12m": "Last 12 months", all: "All time" };
@@ -54,14 +55,11 @@ export default function ConsumptionScreen() {
   };
   const saved = (msg: string) => { setForm(null); setNotice(msg); refresh(); };
 
-  const remove = (row: any) =>
-    Alert.alert("Delete entry", `Delete ${row.antibiotic_name}, ${row.duration_days} days from ${formatUgandaDate(row.start_date)}?`, [
-      { text: "Cancel", style: "cancel" },
-      { text: "Delete", style: "destructive", onPress: async () => {
-        try { await api.deleteAmcUse(row.id); refresh(); }
-        catch (e: any) { Alert.alert("Not deleted", e?.message ?? "Please try again."); }
-      } },
-    ]);
+  const remove = async (row: any) => {
+    if (!(await confirmAction("Delete entry", `Delete ${row.antibiotic_name}, ${row.duration_days} days from ${formatUgandaDate(row.start_date)}?`, "Delete"))) return;
+    try { await api.deleteAmcUse(row.id); refresh(); }
+    catch (e: any) { setNotice(`Not deleted: ${e?.message ?? "please try again."}`); }
+  };
 
   const access = s?.aware?.find((a: any) => a.cat === "Access");
   const reserve = s?.aware?.find((a: any) => a.cat === "Reserve");

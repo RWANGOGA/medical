@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, Form
 from sqlmodel import Session, select
-from pydantic import BaseModel
+from pydantic import BaseModel, Field, field_validator
+from urllib.parse import urlparse
+import os
 from typing import Optional, List
 from datetime import datetime, timezone
 import base64
@@ -13,23 +15,129 @@ from app.routers.admin import require_admin
 router = APIRouter(prefix="/publications", tags=["Publications"])
 
 
+CATEGORIES = {"amr", "stewardship", "guidelines", "research", "case_study"}
+CONTENT_TYPES = {"article", "paper", "url", "video", "podcast"}
+ALLOWED_UPLOADS = {
+    ".pdf": "application/pdf", ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+    ".mp4": "video/mp4", ".mp3": "audio/mpeg",
+}
+MAX_UPLOAD = 20 * 1024 * 1024
+
+
+def _clean_url(value: str) -> str:
+    """Only plain web links. A javascript: or data: link would run script in
+    the reader's browser when the card is opened."""
+    value = (value or "").strip()
+    if not value:
+        return ""
+    parsed = urlparse(value)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc or any(c in value for c in " <>\"\n\r"):
+        raise ValueError("Links must be a full http:// or https:// address.")
+    return value
+
+
+def _clean_tags(tags: list[str]) -> list[str]:
+    out: list[str] = []
+    for t in tags:
+        t = " ".join(str(t).split())[:30]
+        if t and t.lower() not in {x.lower() for x in out}:
+            out.append(t)
+    return out[:10]
+
+
 class PublicationCreate(BaseModel):
-    title: str
-    description: str = ""
-    content_type: str = "article"
-    content_url: str = ""
-    tags: List[str] = []
-    category: str = ""
+    title: str = Field(min_length=3, max_length=200)
+    description: str = Field(default="", max_length=2000)
+    content_type: str = "url"
+    content_url: str = Field(default="", max_length=500)
+    tags: List[str] = Field(default_factory=list, max_length=20)
+    category: str = "guidelines"
+
+    @field_validator("title")
+    @classmethod
+    def _title(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if len(v) < 3:
+            raise ValueError("Enter a title.")
+        return v
+
+    @field_validator("content_url")
+    @classmethod
+    def _url(cls, v: str) -> str:
+        return _clean_url(v)
+
+    @field_validator("category")
+    @classmethod
+    def _category(cls, v: str) -> str:
+        if v not in CATEGORIES:
+            raise ValueError(f"Category must be one of {', '.join(sorted(CATEGORIES))}.")
+        return v
+
+    @field_validator("content_type")
+    @classmethod
+    def _type(cls, v: str) -> str:
+        if v not in CONTENT_TYPES:
+            raise ValueError(f"Type must be one of {', '.join(sorted(CONTENT_TYPES))}.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v: list[str]) -> list[str]:
+        return _clean_tags(v)
 
 
 class PublicationUpdate(BaseModel):
-    title: Optional[str] = None
-    description: Optional[str] = None
+    title: Optional[str] = Field(default=None, min_length=3, max_length=200)
+    description: Optional[str] = Field(default=None, max_length=2000)
     content_type: Optional[str] = None
-    content_url: Optional[str] = None
-    tags: Optional[List[str]] = None
+    content_url: Optional[str] = Field(default=None, max_length=500)
+    tags: Optional[List[str]] = Field(default=None, max_length=20)
     category: Optional[str] = None
     is_published: Optional[bool] = None
+
+    @field_validator("content_url")
+    @classmethod
+    def _url(cls, v):
+        return None if v is None else _clean_url(v)
+
+    @field_validator("category")
+    @classmethod
+    def _category(cls, v):
+        if v is not None and v not in CATEGORIES:
+            raise ValueError("Unknown category.")
+        return v
+
+    @field_validator("content_type")
+    @classmethod
+    def _type(cls, v):
+        if v is not None and v not in CONTENT_TYPES:
+            raise ValueError("Unknown type.")
+        return v
+
+    @field_validator("tags")
+    @classmethod
+    def _tags(cls, v):
+        return None if v is None else _clean_tags(v)
+
+
+def _present(p: Publication) -> dict:
+    return {
+        "id": p.id,
+        "title": p.title,
+        "description": p.description,
+        "content_type": p.content_type,
+        "content_url": p.content_url,
+        "thumbnail_url": p.thumbnail_url,
+        "tags": p.tags or [],
+        "category": p.category,
+        "author_name": p.author_name,
+        "view_count": p.view_count,
+        "is_published": p.is_published,
+        "created_at": p.created_at,
+        "updated_at": p.updated_at,
+        "has_file": p.file_data is not None,
+        "file_name": p.file_name,
+    }
 
 
 # --- Admin: Create Publication ---
@@ -77,14 +185,21 @@ def upload_publication_file(
     if not publication:
         raise HTTPException(status_code=404, detail="Publication not found")
     
-    # Read file and convert to base64
-    file_content = file.file.read()
-    file_size = len(file_content)
-    
-    # Limit file size to 50MB
-    if file_size > 50 * 1024 * 1024:
-        raise HTTPException(status_code=400, detail="File too large. Maximum size is 50MB.")
-    
+    ext = os.path.splitext(file.filename or "")[1].lower()
+    if ext not in ALLOWED_UPLOADS:
+        raise HTTPException(status_code=415, detail="Upload a PDF, image (PNG/JPG), MP4 or MP3 file.")
+    # Read in chunks so an oversized upload is rejected without being held in memory.
+    chunks, file_size = [], 0
+    while True:
+        chunk = file.file.read(1024 * 1024)
+        if not chunk:
+            break
+        file_size += len(chunk)
+        if file_size > MAX_UPLOAD:
+            raise HTTPException(status_code=413, detail="File too large. Maximum size is 20 MB.")
+        chunks.append(chunk)
+    file_content = b"".join(chunks)
+
     file_base64 = base64.b64encode(file_content).decode("utf-8")
     
     publication.file_data = file_base64
@@ -136,9 +251,11 @@ def delete_publication(
     if not publication:
         raise HTTPException(status_code=404, detail="Publication not found")
     
+    for view in session.exec(select(PublicationView).where(PublicationView.publication_id == publication_id)).all():
+        session.delete(view)
     session.delete(publication)
     session.commit()
-    
+
     return {"status": "deleted", "publication_id": publication_id}
 
 
@@ -176,7 +293,7 @@ def admin_list_publications(
     }
 
 
-# --- Public: List Published Publications ---
+# --- Signed-in users: List Publications ---
 
 @router.get("/")
 def list_publications(
@@ -184,51 +301,76 @@ def list_publications(
     limit: int = Query(20, ge=1, le=50),
     category: Optional[str] = None,
     content_type: Optional[str] = None,
-    search: Optional[str] = None,
+    search: Optional[str] = Query(None, max_length=100),
+    sort: str = Query("newest", pattern="^(newest|oldest|popular|title)$"),
+    include_drafts: bool = False,
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    """List published publications for doctors to read."""
-    query = select(Publication).where(Publication.is_published == True)
-    
+    """Published items for readers; administrators may also ask for drafts.
+
+    Filtering is done in Python: the table is small, and JSON tag matching is
+    not portable between SQLite and PostgreSQL (the old ``tags.contains``
+    query failed on PostgreSQL).
+    """
+    rows = session.exec(select(Publication)).all()
+    if not (include_drafts and current_user.role == "admin"):
+        rows = [p for p in rows if p.is_published]
     if category:
-        query = query.where(Publication.category == category)
-    
+        rows = [p for p in rows if p.category == category]
     if content_type:
-        query = query.where(Publication.content_type == content_type)
-    
-    if search:
-        query = query.where(
-            Publication.title.ilike(f"%{search}%") |
-            Publication.description.ilike(f"%{search}%") |
-            Publication.tags.contains([search])
-        )
-    
-    query = query.order_by(Publication.id.desc()).offset((page - 1) * limit).limit(limit)
-    publications = session.exec(query).all()
-    
+        rows = [p for p in rows if p.content_type == content_type]
+    if search and search.strip():
+        terms = search.lower().split()
+        def hay(p: Publication) -> str:
+            return " ".join([p.title or "", p.description or "", p.author_name or "", " ".join(p.tags or [])]).lower()
+        rows = [p for p in rows if all(t in hay(p) for t in terms)]
+
+    if sort == "popular":
+        rows.sort(key=lambda p: (-(p.view_count or 0), -(p.id or 0)))
+    elif sort == "oldest":
+        rows.sort(key=lambda p: p.id or 0)
+    elif sort == "title":
+        rows.sort(key=lambda p: (p.title or "").lower())
+    else:
+        rows.sort(key=lambda p: -(p.id or 0))
+
+    counts: dict[str, int] = {}
+    for p in rows:
+        counts[p.category or "other"] = counts.get(p.category or "other", 0) + 1
+    total = len(rows)
+    page_rows = rows[(page - 1) * limit: page * limit]
     return {
-        "publications": [
-            {
-                "id": p.id,
-                "title": p.title,
-                "description": p.description,
-                "content_type": p.content_type,
-                "content_url": p.content_url,
-                "thumbnail_url": p.thumbnail_url,
-                "tags": p.tags,
-                "category": p.category,
-                "author_name": p.author_name,
-                "view_count": p.view_count,
-                "created_at": p.created_at,
-                "has_file": p.file_data is not None,
-                "file_name": p.file_name,
-            }
-            for p in publications
-        ],
+        "publications": [_present(p) for p in page_rows],
         "page": page,
         "limit": limit,
+        "total": total,
+        "has_more": page * limit < total,
     }
+
+
+@router.post("/{publication_id}/open")
+def record_open(
+    publication_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Count a reader opening an item (once per reader), without sending the file."""
+    publication = session.get(Publication, publication_id)
+    if not publication or not publication.is_published:
+        raise HTTPException(status_code=404, detail="Publication not found")
+    seen = session.exec(
+        select(PublicationView).where(
+            PublicationView.publication_id == publication_id,
+            PublicationView.user_id == current_user.id,
+        )
+    ).first()
+    if not seen:
+        session.add(PublicationView(publication_id=publication_id, user_id=current_user.id))
+        publication.view_count += 1
+        session.add(publication)
+        session.commit()
+    return {"view_count": publication.view_count}
 
 
 # --- Public: Get Single Publication ---
@@ -307,7 +449,9 @@ def download_publication_file(
 ):
     """Download publication file."""
     publication = session.get(Publication, publication_id)
-    if not publication or not publication.file_data:
+    if not publication or not publication.file_data or (
+        not publication.is_published and current_user.role != "admin"
+    ):
         raise HTTPException(status_code=404, detail="File not found")
     
     return {

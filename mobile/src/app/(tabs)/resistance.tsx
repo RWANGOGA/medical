@@ -2,19 +2,21 @@ import React, { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { StyleSheet, Text, View, ScrollView, useWindowDimensions, ActivityIndicator, TouchableOpacity } from "react-native";
 import { useRouter } from "expo-router";
-import Svg, { Path, Circle, Line, Rect, Text as SvgText } from "react-native-svg";
+import Svg, { Path, Circle, Line, Text as SvgText } from "react-native-svg";
 import { api } from "../../services/api";
 import { Palette } from "../../constants/branding";
 import { useTheme } from "../../context/ThemeContext";
 import { CONTENT_MAX_WIDTH, CONTENT_MAX_WIDTH_WIDE, Screen } from "../../components/screen";
-import { Button, Card, EmptyState, PageHeader, Section } from "../../components/ui";
-import { HospitalPicker, IndicatorTiles } from "../../features/surveillance/widgets";
+import { Button, Callout, Card, EmptyState, PageHeader, Section } from "../../components/ui";
+import { Select } from "../../components/select";
+import { TabBar } from "../../components/tabs";
+import { FilterRow, HospitalPicker, IndicatorTiles } from "../../features/surveillance/widgets";
 import { AntibiogramTable } from "../../features/surveillance/AntibiogramTable";
 import { useResponsive } from "../../utils/responsive";
 
 const H = 220;
 const L = 34, R = 12, T = 12, B = 30;
-const ALL = "All Hospitals";
+const MIN_N = 30; // CLSI M39
 
 function QualityCard({ quality, loading, colors, styles }: any) {
   if (loading) return <ActivityIndicator color={colors.primary} />;
@@ -56,7 +58,7 @@ function StratifiedCard({ data, colors, styles }: any) {
   );
   const pairs = Array.from(
     new Set(cells.map((cell: any) => `${cell.organism} · ${cell.drug}`))
-  ).slice(0, 10);
+  ).sort() as string[];
   const activePair = pair && pairs.includes(pair) ? pair : pairs[0];
   const groups = dims[dimension]?.groups || [];
 
@@ -82,19 +84,11 @@ function StratifiedCard({ data, colors, styles }: any) {
 
       {activePair ? (
         <>
-          <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10 }}>
-            {pairs.map((item) => (
-              <TouchableOpacity
-                key={item}
-                style={[styles.chip, activePair === item && styles.chipActive, { marginRight: 6 }]}
-                onPress={() => setPair(item)}
-              >
-                <Text style={[styles.chipText, activePair === item && styles.chipTextActive]}>
-                  {item}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </ScrollView>
+          <View style={{ maxWidth: 420, marginBottom: 12 }}>
+            <Text style={{ fontSize: 12, fontWeight: "600", color: colors.subtext, marginBottom: 6 }}>Organism and antibiotic</Text>
+            <Select value={activePair} onChange={setPair} searchable title="Organism and antibiotic"
+              options={pairs.map((p) => ({ value: p, label: p }))} />
+          </View>
 
           {groups.map((group: any) => {
             const [organism, drug] = activePair.split(" · ");
@@ -136,7 +130,7 @@ function StratifiedCard({ data, colors, styles }: any) {
 
       <Text style={styles.footnote}>
         {data.method}. ⚠ marks groups with fewer than {data.min_reliable_n} isolates — interpret
-        with caution.
+        with caution.{data.public_min_cell ? ` Public view: wards and groups with fewer than ${data.public_min_cell} isolates are hidden to protect patients; sign in for the full breakdown.` : ""}
       </Text>
     </View>
   );
@@ -228,52 +222,56 @@ function OrganismBars({ rows, colors }: { rows: any[]; colors: Palette }) {
 
 
 function EmpiricChecker({ stats, colors, styles }: any) {
-  const [org, setOrg] = useState("E. coli");
-  if (!stats) return null;
-  const drugs = stats.drugs
-    .map((d: string) => ({ drug: d, ...stats.cells[org][d] }))
+  const organisms: string[] = stats?.organisms ?? [];
+  const [org, setOrg] = useState<string>("");
+  // Default to E. coli when it has data, otherwise the first organism. The old
+  // version hard-coded "E. coli" and crashed when there were no E. coli isolates.
+  const active = organisms.includes(org) ? org : organisms.includes("E. coli") ? "E. coli" : organisms[0];
+  if (!active) {
+    return <EmptyState icon="flask-outline" title="No susceptibility results yet" message="Lab results entered in AMR build this checker." />;
+  }
+  const cells = stats.cells?.[active] ?? {};
+  const drugs = (stats.drugs as string[])
+    .map((d) => ({ drug: d, ...(cells[d] ?? { n: 0, pct_s: 0 }) }))
     .filter((c: any) => c.n > 0)
-    .sort((a: any, b: any) => b.pct_s - a.pct_s);
-  const good = drugs.filter((c: any) => c.pct_s >= 90);
+    .sort((a: any, b: any) => b.pct_s - a.pct_s || b.n - a.n);
+  const reliable = drugs.filter((c: any) => c.pct_s >= 90 && c.n >= MIN_N);
+  const promising = drugs.filter((c: any) => c.pct_s >= 90 && c.n < MIN_N);
   const color = (p: number) => (p >= 90 ? colors.access : p >= 70 ? colors.watch : colors.reserve);
 
   return (
     <View>
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 12 }}>
-        <View style={{ flexDirection: "row", gap: 8 }}>
-          {stats.organisms.map((o: string) => (
-            <TouchableOpacity key={o} style={[styles.chip, org === o && styles.chipActive]} onPress={() => setOrg(o)}>
-              <Text style={[styles.chipText, org === o && styles.chipTextActive]}>{o}</Text>
-            </TouchableOpacity>
-          ))}
-        </View>
-      </ScrollView>
-
+      <View style={{ maxWidth: 360, marginBottom: 14 }}>
+        <Text style={{ fontSize: 12, fontWeight: "600", color: colors.subtext, marginBottom: 6 }}>Organism</Text>
+        <Select value={active} onChange={setOrg} title="Organism" searchable={organisms.length > 8}
+          options={organisms.map((o) => ({ value: o, label: o, description: `${Math.max(0, ...Object.values(stats.cells?.[o] ?? {}).map((c: any) => c.n))} isolates` }))} />
+      </View>
+      <View style={{ marginBottom: 14 }}>
+        <Callout tone={reliable.length ? "success" : "warning"} title={reliable.length ? "Reliable empirical options" : "No reliable empirical option yet"}>
+          {reliable.length
+            ? `${reliable.map((g: any) => g.drug).join(", ")}: at least 90% susceptible in 30 or more ${active} isolates.`
+            : promising.length
+              ? `${promising.map((g: any) => g.drug).join(", ")} reached 90% but with fewer than 30 isolates, so the estimate is uncertain. Send cultures.`
+              : `No agent reaches 90% susceptibility for ${active}. Send cultures before empirical escalation.`}
+        </Callout>
+      </View>
       {drugs.map((c: any) => (
         <View key={c.drug} style={styles.empRow}>
           <View style={{ flexDirection: "row", justifyContent: "space-between" }}>
             <Text style={styles.empDrug}>{c.drug}</Text>
-            <Text style={[styles.empPct, { color: color(c.pct_s) }]}>
-              {c.pct_s}% S{c.n < 30 ? " (low n)" : ""}
-            </Text>
+            <Text style={[styles.empPct, { color: color(c.pct_s) }]}>{c.pct_s}% S</Text>
           </View>
           <View style={styles.barTrack}>
             <View style={[styles.barFill, { width: `${c.pct_s}%`, backgroundColor: color(c.pct_s) }]} />
           </View>
-          <Text style={styles.empN}>n={c.n} isolates</Text>
+          <Text style={styles.empN}>n={c.n} isolates{c.n < MIN_N ? " · fewer than 30, interpret with caution" : ""}</Text>
         </View>
       ))}
-
-      <View style={[styles.verdict, { backgroundColor: (good.length ? colors.access : colors.reserve) + "18" }]}>
-        <Text style={{ fontSize: 12, color: colors.text, lineHeight: 18 }}>
-          {good.length
-            ? `Reliable empiric options for ${org}: ${good.map((g: any) => g.drug).join(", ")} (90% or more susceptible).`
-            : `No agent reaches 90% susceptibility for ${org}. Obtain cultures before empiric escalation.`}
-        </Text>
-      </View>
     </View>
   );
 }
+
+type Tab = "antibiogram" | "empiric" | "organisms" | "breakdown" | "quality";
 
 export default function ResistanceScreen() {
   const router = useRouter();
@@ -285,13 +283,15 @@ export default function ResistanceScreen() {
   const W = Math.max(280, Math.min(width - (isDesktopOrLarger ? 252 : 0), CONTENT_MAX_WIDTH_WIDE) - (isDesktopOrLarger ? 100 : 66));
 
   const [hospital, setHospital] = useState("");
+  const [tab, setTab] = useState<Tab>("antibiogram");
   const active = hospital || undefined;
 
-  const { data: trends, isLoading: lt } = useQuery({ queryKey: ["trends", hospital], queryFn: () => api.getDashboardTrends(active) });
-  const { data: orgRes, isLoading: lo } = useQuery({ queryKey: ["organism-resistance", hospital], queryFn: () => api.getOrganismResistance(active) });
-  const { data: stats, isLoading: la } = useQuery({ queryKey: ["abx-stats", hospital], queryFn: () => api.getAntibiogramStats(active) });
-  const { data: quality, isLoading: lq } = useQuery({ queryKey: ["surveillance-quality", hospital], queryFn: () => api.getSurveillanceQuality(active) });
-  const { data: stratified, isLoading: ls } = useQuery({ queryKey: ["antibiogram-stratified", hospital], queryFn: () => api.getAntibiogramStratified(active) });
+  // Each query runs only when its tab is open, so the screen loads quickly.
+  const { data: stats, isLoading: la } = useQuery({ queryKey: ["abx-stats", hospital], queryFn: () => api.getAntibiogramStats(active), enabled: tab === "antibiogram" || tab === "empiric" });
+  const { data: trends, isLoading: lt } = useQuery({ queryKey: ["trends", hospital], queryFn: () => api.getDashboardTrends(active), enabled: tab === "organisms" });
+  const { data: orgRes, isLoading: lo } = useQuery({ queryKey: ["organism-resistance", hospital], queryFn: () => api.getOrganismResistance(active), enabled: tab === "organisms" });
+  const { data: quality, isLoading: lq } = useQuery({ queryKey: ["surveillance-quality", hospital], queryFn: () => api.getSurveillanceQuality(active), enabled: tab === "quality" });
+  const { data: stratified, isLoading: ls } = useQuery({ queryKey: ["antibiogram-stratified", hospital], queryFn: () => api.getAntibiogramStratified(active), enabled: tab === "breakdown" });
 
   const abgRows = (stats?.organisms ?? []).map((org: string) => ({
     organism: org,
@@ -302,56 +302,75 @@ export default function ResistanceScreen() {
     <Screen>
       <PageHeader
         title="Resistance"
-        subtitle="Antibiogram and resistance indicators calculated from recorded culture results (first isolates only)."
+        subtitle="Antibiogram and WHO resistance indicators from recorded culture results (first isolates only)."
         actions={<Button label="Consumption" icon="bar-chart-outline" variant="secondary" onPress={() => router.push("/consumption")} />}
       />
-      <View style={{ marginBottom: 16 }}><HospitalPicker value={hospital} onChange={setHospital} /></View>
+      <FilterRow><HospitalPicker value={hospital} onChange={setHospital} /></FilterRow>
 
-      <Section title="Headline indicators"><IndicatorTiles hospital={hospital} /></Section>
+      <Section title="Headline indicators"><IndicatorTiles hospital={hospital} linkToResistance={false} /></Section>
 
-      <Section title="Antibiogram · % susceptible">
+      <TabBar<Tab>
+        value={tab}
+        onChange={setTab}
+        tabs={[
+          { key: "antibiogram", label: "Antibiogram", icon: "grid-outline" },
+          { key: "empiric", label: "Empiric checker", icon: "checkmark-circle-outline" },
+          { key: "organisms", label: "Organisms & trend", icon: "trending-up-outline" },
+          { key: "breakdown", label: "Breakdown", icon: "layers-outline" },
+          { key: "quality", label: "Data quality", icon: "checkmark-done-outline" },
+        ]}
+      />
+
+      {tab === "antibiogram" ? (
         <Card>
           {la ? <ActivityIndicator color={colors.primary} /> : abgRows.length ? (
-            <AntibiogramTable drugs={stats.drugs} rows={abgRows} />
+            <>
+              <Text style={[styles.footnote, { marginTop: 0, marginBottom: 10 }]}>% of first isolates susceptible, with the number tested. Green ≥ 90%, amber 60–89%, red below 60%.</Text>
+              <AntibiogramTable drugs={stats.drugs} rows={abgRows} />
+            </>
           ) : (
             <EmptyState icon="flask-outline" title="No susceptibility results yet" message="Lab results entered in AMR build this table." />
           )}
         </Card>
-      </Section>
+      ) : null}
 
-      <View style={styles.cols}>
-        <View style={styles.col}>
-          <Section title="Empiric therapy checker (90% rule)">
-            <Card>{la ? <ActivityIndicator color={colors.primary} /> : <EmpiricChecker stats={stats} colors={colors} styles={styles} />}</Card>
-          </Section>
-          <Section title="Resistance by organism">
-            <Card>
-              {lo ? <ActivityIndicator color={colors.primary} /> : orgRes?.length ? (
-                <>
-                  <OrganismBars rows={orgRes} colors={colors} />
-                  <Text style={styles.footnote}>Share of all S/I/R results for that organism that were resistant, first isolates only.</Text>
-                </>
-              ) : <EmptyState icon="flask-outline" title="No isolates recorded" />}
-            </Card>
-          </Section>
-        </View>
-        <View style={styles.col}>
-          <Section title="Trend by year">
-            <Card>
-              {lt ? <ActivityIndicator color={colors.primary} /> : trends?.length ? (
-                <TrendChart trends={trends} W={isDesktopOrLarger ? Math.min(W / 2 - 20, 560) : W} colors={colors} />
-              ) : <EmptyState icon="trending-up-outline" title="Not enough data for a trend" message="Trends appear once isolates with collection dates are recorded." />}
-            </Card>
-          </Section>
-          <Section title="Data quality (WHO GLASS)">
-            <Card><QualityCard quality={quality} loading={lq} colors={colors} styles={styles} /></Card>
-          </Section>
-        </View>
-      </View>
+      {tab === "empiric" ? (
+        <Card>{la ? <ActivityIndicator color={colors.primary} /> : <EmpiricChecker stats={stats} colors={colors} styles={styles} />}</Card>
+      ) : null}
 
-      <Section title="Stratified resistance (age, sex, ward, origin)">
+      {tab === "organisms" ? (
+        <View style={styles.cols}>
+          <View style={styles.col}>
+            <Section title="Resistance by organism">
+              <Card>
+                {lo ? <ActivityIndicator color={colors.primary} /> : orgRes?.length ? (
+                  <>
+                    <OrganismBars rows={orgRes} colors={colors} />
+                    <Text style={styles.footnote}>Share of all S/I/R results for that organism that were resistant, first isolates only. Use the antibiogram for drug-by-drug decisions.</Text>
+                  </>
+                ) : <EmptyState icon="flask-outline" title="No isolates recorded" />}
+              </Card>
+            </Section>
+          </View>
+          <View style={styles.col}>
+            <Section title="Indicator trend by year">
+              <Card>
+                {lt ? <ActivityIndicator color={colors.primary} /> : trends?.length ? (
+                  <TrendChart trends={trends} W={isDesktopOrLarger ? Math.min(W / 2 - 20, 560) : W} colors={colors} />
+                ) : <EmptyState icon="trending-up-outline" title="Not enough data for a trend" message="Trends appear once isolates with collection dates are recorded." />}
+              </Card>
+            </Section>
+          </View>
+        </View>
+      ) : null}
+
+      {tab === "breakdown" ? (
         <Card>{ls ? <ActivityIndicator color={colors.primary} /> : <StratifiedCard data={stratified} colors={colors} styles={styles} />}</Card>
-      </Section>
+      ) : null}
+
+      {tab === "quality" ? (
+        <Card><QualityCard quality={quality} loading={lq} colors={colors} styles={styles} /></Card>
+      ) : null}
     </Screen>
   );
 }

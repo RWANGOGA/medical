@@ -25,6 +25,7 @@ import { Palette } from "../constants/branding";
 import { UGANDA_TIME_ZONE } from "../constants/uganda";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
+import { confirmAction } from "../utils/confirm";
 
 const API_BASE = process.env.EXPO_PUBLIC_API_URL || "http://localhost:8002/api/v1";
 const WS_BASE = API_BASE.replace("http", "ws") + "/chat/ws";
@@ -288,19 +289,13 @@ export default function ChatScreen() {
 
   const handleDelete = (m: any) => {
     setContextMenu({ visible: false, message: null });
-    Alert.alert("Delete message", "This will delete the message for everyone.", [
-      { text: "Cancel", style: "cancel" },
-      {
-        text: "Delete",
-        style: "destructive",
-        onPress: () => {
-          if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-            wsRef.current.send(JSON.stringify({ type: "delete", id: m.id }));
-          }
-          setMessages((prev) => prev.filter((x) => x.id !== m.id));
-        },
-      },
-    ]);
+    confirmAction("Delete message", "This will delete the message for everyone.", "Delete").then((ok) => {
+      if (!ok) return;
+      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
+        wsRef.current.send(JSON.stringify({ type: "delete", id: m.id }));
+      }
+      setMessages((prev) => prev.filter((x) => x.id !== m.id));
+    });
   };
 
   const handleEdit = (m: any) => {
