@@ -139,6 +139,33 @@ def _is_owner(user: User) -> bool:
     return is_owner(user)
 
 
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=200)
+    new_password: str = Field(min_length=8, max_length=200)
+
+
+@router.post("/change-password")
+def change_password(
+    payload: PasswordChange,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Change your own password (needs the current one)."""
+    if not verify_password(payload.current_password, current_user.hashed_password):
+        raise HTTPException(status_code=400, detail="The current password is not correct.")
+    if payload.new_password == payload.current_password:
+        raise HTTPException(status_code=422, detail="Choose a password different from the current one.")
+    if not (any(c.isalpha() for c in payload.new_password) and any(c.isdigit() for c in payload.new_password)):
+        raise HTTPException(status_code=422, detail="Use letters and at least one number.")
+    user = session.get(User, current_user.id)
+    user.hashed_password = hash_password(payload.new_password)
+    session.add(user)
+    from app.services.audit import log_action
+    log_action(session, "PASSWORD_CHANGED", details=user.username)
+    session.commit()
+    return {"status": "changed"}
+
+
 @router.get("/me")
 def get_me(current_user: User = Depends(get_current_user)):
     return {

@@ -82,3 +82,18 @@ def test_self_registration_rejects_unknown_role(client):
         "role": "superuser",
     })
     assert res.status_code == 400
+
+
+def test_change_password(client):
+    import uuid
+    name = f"pw{uuid.uuid4().hex[:6]}"
+    tok = client.post("/api/v1/auth/register", json={
+        "username": name, "email": f"{name}@example.org", "password": "first-pass-1",
+        "full_name": "Pw Test", "role": "student", "hospital": "Test Hospital",
+    }).json()["access_token"]
+    h = {"Authorization": f"Bearer {tok}"}
+    assert client.post("/api/v1/auth/change-password", headers=h, json={"current_password": "wrong", "new_password": "second-pass-2"}).status_code == 400
+    assert client.post("/api/v1/auth/change-password", headers=h, json={"current_password": "first-pass-1", "new_password": "short"}).status_code == 422
+    assert client.post("/api/v1/auth/change-password", headers=h, json={"current_password": "first-pass-1", "new_password": "second-pass-2"}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"username": name, "password": "second-pass-2"}).status_code == 200
+    assert client.post("/api/v1/auth/login", json={"username": name, "password": "first-pass-1"}).status_code == 401

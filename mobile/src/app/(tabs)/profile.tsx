@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState } from "react";
 import { Platform, Text, View } from "react-native";
 import { useRouter } from "expo-router";
 import { useAuth } from "../../context/AuthContext";
@@ -6,7 +6,8 @@ import { useTheme } from "../../context/ThemeContext";
 import { useI18n } from "../../context/I18nContext";
 import { useAssistant } from "../../context/AssistantContext";
 import { Screen } from "../../components/screen";
-import { Badge, Button, Card, Chips, KeyValue, PageHeader, Section } from "../../components/ui";
+import { Badge, Button, Callout, Card, Chips, Field, Input, KeyValue, PageHeader, Section } from "../../components/ui";
+import { api } from "../../services/api";
 import { Row } from "../../features/home/ClinicianHome";
 import { initials } from "../../components/shell";
 import { ROLE_LABEL, itemsFor, navRole, primaryFor } from "../../constants/navigation";
@@ -75,11 +76,13 @@ export default function ProfileScreen() {
               <Row key={item.key} icon={item.icon} title={t(item.i18n ?? "", item.label)} onPress={() => router.push(item.route as any)} />
             ))}
             {role !== "public" && role !== "pending" ? (
-              <Row icon="sparkles-outline" title="Clinical assistant" onPress={openAssistant} />
+              <Row icon="sparkles-outline" title="Clinical assistant" onPress={() => openAssistant()} />
             ) : null}
           </Card>
         </Section>
       ) : null}
+
+      {isAuthenticated ? <PasswordSection /> : null}
 
       <Section title="Preferences">
         <Card>
@@ -107,5 +110,52 @@ export default function ProfileScreen() {
         <Button label="Sign out" icon="log-out-outline" variant="secondary" full onPress={logout} />
       ) : null}
     </Screen>
+  );
+}
+
+
+function PasswordSection() {
+  const [open, setOpen] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [confirm, setConfirm] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [msg, setMsg] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
+  const problem = next && next.length < 8 ? "At least 8 characters" : next && !(/[a-z]/i.test(next) && /\d/.test(next)) ? "Use letters and at least one number" : confirm && confirm !== next ? "The two new passwords differ" : null;
+
+  const save = async () => {
+    setBusy(true); setMsg(null);
+    try {
+      await api.changePassword(current, next);
+      setMsg({ tone: "success", text: "Password changed. Use the new password next time you sign in." });
+      setCurrent(""); setNext(""); setConfirm(""); setOpen(false);
+    } catch (e: any) {
+      setMsg({ tone: "danger", text: e?.message ?? "Could not change the password." });
+    } finally { setBusy(false); }
+  };
+
+  return (
+    <Section title="Security">
+      {msg ? <View style={{ marginBottom: 10 }}><Callout tone={msg.tone}>{msg.text}</Callout></View> : null}
+      <Card>
+        {!open ? (
+          <Button label="Change password" icon="key-outline" variant="secondary" onPress={() => setOpen(true)} />
+        ) : (
+          <>
+            <Field label="Current password"><Input value={current} onChangeText={setCurrent} secureTextEntry autoComplete="current-password" /></Field>
+            <Field label="New password" error={problem && next && problem !== "The two new passwords differ" ? problem : undefined}>
+              <Input value={next} onChangeText={setNext} secureTextEntry autoComplete="new-password" />
+            </Field>
+            <Field label="Repeat new password" error={problem === "The two new passwords differ" ? problem : undefined}>
+              <Input value={confirm} onChangeText={setConfirm} secureTextEntry autoComplete="new-password" />
+            </Field>
+            <View style={{ flexDirection: "row", gap: 8 }}>
+              <Button label="Save password" icon="checkmark" loading={busy} onPress={save} disabled={!current || !next || !confirm || !!problem} />
+              <Button label="Cancel" variant="ghost" onPress={() => { setOpen(false); setCurrent(""); setNext(""); setConfirm(""); }} />
+            </View>
+          </>
+        )}
+      </Card>
+    </Section>
   );
 }

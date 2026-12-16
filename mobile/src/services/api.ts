@@ -506,6 +506,8 @@ export const api = {
   register: (data: any) =>
     request<any>("/auth/register", { method: "POST", body: JSON.stringify(data) }),
   getMe: () => request<any>("/auth/me"),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    request<any>("/auth/change-password", { method: "POST", body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }) }),
 
   // Smart Patient Search
   searchPatients: (query: string) =>
