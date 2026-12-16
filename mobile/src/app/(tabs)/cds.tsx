@@ -6,7 +6,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import { Pressable, Switch, Text, View } from "react-native";
 import { useLocalSearchParams, useRouter } from "expo-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
 import { api } from "../../services/api";
 import { useAuth } from "../../context/AuthContext";
@@ -47,6 +47,7 @@ export default function CDSScreen() {
   const { user, isAuthenticated, isLoading: authLoading } = useAuth();
   const params = useLocalSearchParams<{ patient?: string; organism?: string; prefill_organism?: string; prefill_patient?: string }>();
   const canSeePatients = ["clinician", "lab", "admin"].includes(navRole(user));
+  const qc = useQueryClient();
 
   const [step, setStep] = useState(0);
   const [maxReached, setMaxReached] = useState(0);
@@ -64,15 +65,22 @@ export default function CDSScreen() {
   const patients = useQuery({ queryKey: ["patients"], queryFn: api.getPatients, enabled: isAuthenticated && canSeePatients });
   const record = useQuery({ queryKey: ["patient-record", patientId], queryFn: () => api.getPatientRecord(patientId), enabled: !!patientId && canSeePatients });
 
-  // Filling from the record happens once per patient chosen, so later edits stick.
+  // Fill from the record once per patient chosen (async, so later edits stick).
   const [filledFor, setFilledFor] = useState("");
-  useEffect(() => {
-    if (record.data && filledFor !== patientId) {
-      const filled = inputsFromRecord(record.data);
+  const loadRecord = (id: string) => {
+    qc.fetchQuery({ queryKey: ["patient-record", id], queryFn: () => api.getPatientRecord(id) }).then((rec) => {
+      const filled = inputsFromRecord(rec);
       setV((s) => ({ ...filled, organism: filled.organism || s.organism, site: filled.site || s.site }));
-      setFilledFor(patientId);
-    }
-  }, [record.data, patientId, filledFor]);
+      setFilledFor(id);
+    }).catch(() => undefined);
+  };
+  const fillFrom = (id: string) => {
+    setPatientId(id);
+    if (id) loadRecord(id);
+  };
+  useEffect(() => {
+    if (patientId && canSeePatients) loadRecord(patientId);
+  }, [canSeePatients]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mutation = useMutation({ mutationFn: (payload: any) => api.getCDSRecommendation(payload) });
 
@@ -83,19 +91,6 @@ export default function CDSScreen() {
     return [...base, ...Object.keys(v.results).filter((a) => !base.includes(a))];
   }, [v.organism, v.specimen, v.site, v.results]);
   const flags = phenotypeFlags(v.organism, v.results);
-
-  // Suggest markers from the S/I/R entered, without overriding a manual choice.
-  useEffect(() => {
-    const lower = Object.fromEntries(Object.entries(v.results).map(([k, r]) => [k.toLowerCase(), r]));
-    const anyR = (list: string[]) => list.some((d) => lower[d] === "R");
-    const entero = ["ecoli", "kpneumo", "ecloacae", "styphi", "shigella"].includes(v.organism);
-    setV((s) => ({
-      ...s,
-      esbl: s.esbl || (entero && anyR(["ceftriaxone", "cefotaxime", "ceftazidime"])),
-      carbapenemase: s.carbapenemase || (entero && anyR(["meropenem", "imipenem", "ertapenem"])),
-      mrsa: s.mrsa || (v.organism === "saureus" && anyR(["cefoxitin", "oxacillin"])),
-    }));
-  }, [v.results, v.organism]);
 
   const generate = () => mutation.mutate({
     organism_id: v.organism, infection_site: v.site, allergy_penicillin: v.allergy, pregnant: v.pregnant,
@@ -113,10 +108,19 @@ export default function CDSScreen() {
 
   if (authLoading || !isAuthenticated) return <LoadingState />;
 
+  // Entering a result also ticks the matching resistance marker (never unticks a manual choice).
   const sir = (agent: string, val: "S" | "I" | "R") => setV((s) => {
     const results = { ...s.results };
     if (results[agent] === val) delete results[agent]; else results[agent] = val;
-    return { ...s, results };
+    const lower = Object.fromEntries(Object.entries(results).map(([k, r]) => [k.toLowerCase(), r]));
+    const anyR = (list: string[]) => list.some((d) => lower[d] === "R");
+    const entero = ["ecoli", "kpneumo", "ecloacae", "styphi", "shigella"].includes(s.organism);
+    return {
+      ...s, results,
+      esbl: s.esbl || (entero && anyR(["ceftriaxone", "cefotaxime", "ceftazidime"])),
+      carbapenemase: s.carbapenemase || (entero && anyR(["meropenem", "imipenem", "ertapenem"])),
+      mrsa: s.mrsa || (s.organism === "saureus" && anyR(["cefoxitin", "oxacillin"])),
+    };
   });
 
   const orgOptions = (orgs.data ?? []).map((o: any) => ({ value: o.id, label: o.name, description: o.gram }));
@@ -133,7 +137,7 @@ export default function CDSScreen() {
       {canSeePatients ? (
         <Field label="Patient (optional)" hint="Fills in allergies, pregnancy, kidney function, site and the latest culture.">
           <Select value={patientId} options={patientOptions} searchable title="Patient" placeholder="Choose a patient…"
-            onChange={(id) => { setPatientId(id); setFilledFor(""); }} />
+            onChange={(id) => { setFilledFor(""); fillFrom(id); }} />
         </Field>
       ) : null}
       {record.isFetching ? <Text style={{ color: colors.subtext, fontSize: 13, marginBottom: 8 }}>Reading the patient record…</Text> : null}

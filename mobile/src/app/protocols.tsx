@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useState } from "react";
 import { Pressable, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Ionicons } from "@expo/vector-icons";
@@ -23,43 +23,7 @@ export default function ProtocolsScreen() {
   const drugs = useQuery({ queryKey: ["antibiotics-public"], queryFn: api.getAntibioticsPublic });
   const [orgId, setOrgId] = useState("");
   const current = (protocols.data ?? []).find((p: any) => p.organism_id === orgId) ?? protocols.data?.[0];
-  const [draft, setDraft] = useState<Record<Tier, string[]>>({ first_line: [], second_line: [], reserve: [] });
-  const [duration, setDuration] = useState("");
   const [notice, setNotice] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
-  const [busy, setBusy] = useState(false);
-
-  useEffect(() => {
-    if (!current) return;
-    setDraft({
-      first_line: current.first_line.map((d: any) => d.id),
-      second_line: current.second_line.map((d: any) => d.id),
-      reserve: current.reserve.map((d: any) => d.id),
-    });
-    setDuration(current.duration);
-  }, [current?.organism_id, protocols.dataUpdatedAt]); // eslint-disable-line react-hooks/exhaustive-deps
-
-  const byId: Record<string, any> = Object.fromEntries((drugs.data ?? []).map((d: any) => [d.id, d]));
-  const used = new Set([...draft.first_line, ...draft.second_line, ...draft.reserve]);
-  const move = (tier: Tier, id: string, dir: -1 | 1) => setDraft((d) => {
-    const list = [...d[tier]]; const i = list.indexOf(id); const j = i + dir;
-    if (j < 0 || j >= list.length) return d;
-    [list[i], list[j]] = [list[j], list[i]];
-    return { ...d, [tier]: list };
-  });
-  const remove = (tier: Tier, id: string) => setDraft((d) => ({ ...d, [tier]: d[tier].filter((x) => x !== id) }));
-  const add = (tier: Tier, id: string) => setDraft((d) => ({ ...d, [tier]: [...d[tier], id] }));
-
-  const save = async () => {
-    if (!current) return;
-    setBusy(true); setNotice(null);
-    try {
-      await api.updateProtocol(current.organism_id, { ...draft, duration });
-      setNotice({ tone: "success", text: `Saved. Decision support for ${current.organism} now uses this order.` });
-      qc.invalidateQueries({ queryKey: ["admin-protocols"] });
-    } catch (e: any) {
-      setNotice({ tone: "danger", text: e?.message ?? "Could not save." });
-    } finally { setBusy(false); }
-  };
 
   return (
     <Screen>
@@ -73,6 +37,48 @@ export default function ProtocolsScreen() {
             </Field>
           </View>
           {notice ? <View style={{ marginBottom: 12 }}><Callout tone={notice.tone}>{notice.text}</Callout></View> : null}
+          {/* Keyed so the editor starts fresh for each organism and after each save. */}
+          <ProtocolEditor key={`${current.organism_id}-${protocols.dataUpdatedAt}`} current={current} drugs={drugs.data ?? []}
+            onSaved={(text, ok) => { setNotice({ tone: ok ? "success" : "danger", text }); if (ok) qc.invalidateQueries({ queryKey: ["admin-protocols"] }); }} />
+        </>
+      ) : null}
+    </Screen>
+  );
+}
+
+function ProtocolEditor({ current, drugs, onSaved }: { current: any; drugs: any[]; onSaved: (text: string, ok: boolean) => void }) {
+  const { colors } = useTheme();
+  const [draft, setDraft] = useState<Record<Tier, string[]>>(() => ({
+    first_line: current.first_line.map((d: any) => d.id),
+    second_line: current.second_line.map((d: any) => d.id),
+    reserve: current.reserve.map((d: any) => d.id),
+  }));
+  const [duration, setDuration] = useState<string>(current.duration);
+  const [busy, setBusy] = useState(false);
+
+  const byId: Record<string, any> = Object.fromEntries(drugs.map((d: any) => [d.id, d]));
+  const used = new Set([...draft.first_line, ...draft.second_line, ...draft.reserve]);
+  const move = (tier: Tier, id: string, dir: -1 | 1) => setDraft((d) => {
+    const list = [...d[tier]]; const i = list.indexOf(id); const j = i + dir;
+    if (j < 0 || j >= list.length) return d;
+    [list[i], list[j]] = [list[j], list[i]];
+    return { ...d, [tier]: list };
+  });
+  const remove = (tier: Tier, id: string) => setDraft((d) => ({ ...d, [tier]: d[tier].filter((x) => x !== id) }));
+  const add = (tier: Tier, id: string) => setDraft((d) => ({ ...d, [tier]: [...d[tier], id] }));
+
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.updateProtocol(current.organism_id, { ...draft, duration });
+      onSaved(`Saved. Decision support for ${current.organism} now uses this order.`, true);
+    } catch (e: any) {
+      onSaved(e?.message ?? "Could not save.", false);
+    } finally { setBusy(false); }
+  };
+
+  return (
+        <>
           <View style={{ gap: 12 }}>
             {TIERS.map((t) => (
               <Card key={t.key}>
@@ -92,7 +98,7 @@ export default function ProtocolsScreen() {
                 ))}
                 <View style={{ marginTop: 10, maxWidth: 360 }}>
                   <Select value="" placeholder="Add an antibiotic…" searchable title={`Add to ${t.label}`} onChange={(id) => add(t.key, id)}
-                    options={(drugs.data ?? []).filter((d: any) => !used.has(d.id)).map((d: any) => ({ value: d.id, label: d.generic_name, description: `${d.aware_category} · ${d.drug_class}` }))} />
+                    options={drugs.filter((d: any) => !used.has(d.id)).map((d: any) => ({ value: d.id, label: d.generic_name, description: `${d.aware_category} · ${d.drug_class}` }))} />
                 </View>
               </Card>
             ))}
@@ -105,8 +111,6 @@ export default function ProtocolsScreen() {
             <Button label="Save protocol" icon="checkmark" loading={busy} onPress={save} disabled={!draft.first_line.length} />
           </View>
         </>
-      ) : null}
-    </Screen>
   );
 }
 
