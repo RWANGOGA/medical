@@ -30,7 +30,8 @@ import {
 import { downloadApk } from "../constants/downloads";
 
 /** Routes that render without the phone bottom bar. */
-const NO_BOTTOM_BAR = ["/login", "/register", "/chat"];
+// Full-screen forms have their own action bar at the bottom.
+const NO_BOTTOM_BAR = ["/login", "/register", "/chat", "/add-lab-result"];
 
 export function AppShell({ children }: { children: ReactNode }) {
   const { colors } = useTheme();
@@ -67,15 +68,15 @@ function Brand({ compact }: { compact?: boolean }) {
       onPress={() => router.push("/")}
       style={styles.brand}
       accessibilityRole="link"
-      accessibilityLabel="Steward AMR home"
+      accessibilityLabel="AMR home"
     >
       <View style={[styles.logo, { backgroundColor: colors.primary }]}>
         <Ionicons name="shield-checkmark" size={compact ? 15 : 17} color={colors.onPrimary} />
       </View>
       <View>
-        <Text style={[styles.brandName, { color: colors.text }]}>Steward AMR</Text>
+        <Text style={[styles.brandName, { color: colors.text }]}>AMR</Text>
         {!compact ? (
-          <Text style={[styles.brandSub, { color: colors.subtext }]}>Antimicrobial stewardship · Uganda</Text>
+          <Text style={[styles.brandSub, { color: colors.subtext }]}>Antimicrobial Resistance · Uganda</Text>
         ) : null}
       </View>
     </Pressable>

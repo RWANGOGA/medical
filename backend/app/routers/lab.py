@@ -1,8 +1,8 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from typing import Dict, Optional
 
 from fastapi import APIRouter, Depends, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, select, or_
 
 from app.db import get_session
@@ -38,6 +38,38 @@ class LabResultCreate(BaseModel):
     age: Optional[int] = Field(None, ge=0, le=120, description="Patient age in years")
     sex: str = Field("", description="M, F or other local code")
     unit: str = Field("", description="Ward or service, e.g. ICU, Medical ward")
+
+    @field_validator("susceptibility")
+    @classmethod
+    def _sir_only(cls, value: Dict[str, str]) -> Dict[str, str]:
+        """Keep only S/I/R results; blank entries are untested agents."""
+        cleaned = {}
+        for drug, result in (value or {}).items():
+            result = (result or "").strip().upper()
+            if not result:
+                continue
+            if result not in {"S", "I", "R"}:
+                raise ValueError(f"{drug}: result must be S, I or R")
+            cleaned[drug.strip()] = result
+        if not cleaned:
+            raise ValueError("Record at least one S, I or R result")
+        return cleaned
+
+    @field_validator("collection_date")
+    @classmethod
+    def _valid_date(cls, value: str) -> str:
+        """ISO date, not in the future (one day of slack for time zones)."""
+        if not value:
+            return value
+        try:
+            parsed = date.fromisoformat(value[:10])
+        except ValueError:
+            raise ValueError("collection_date must be YYYY-MM-DD")
+        if parsed > date.today() + timedelta(days=1):
+            raise ValueError("collection_date cannot be in the future")
+        if parsed.year < 2000:
+            raise ValueError("collection_date is too far in the past")
+        return parsed.isoformat()
 
 
 def _scope_lab_results(stmt, current_user: User):

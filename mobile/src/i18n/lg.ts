@@ -1,7 +1,7 @@
 // Luganda (Uganda). Only strings that differ from English are listed; the rest
 // fall back to English via the i18n resolver.
 export const lg: Record<string, string> = {
-  "app.name": "Steward AMR",
+  "app.name": "AMR",
   "app.tagline": "Okulondoola obuwuka obutava ku ddagala n'okuddukanya ddagala mu ddwaliro ly'e Uganda — kukola nga toli ku mutimbagano.",
   "app.badge": "OKUDDUKANYA DDAGALA · UGANDA",
 

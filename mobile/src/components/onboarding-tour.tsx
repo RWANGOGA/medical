@@ -36,7 +36,7 @@ export function OnboardingTour() {
   }, [isAuthenticated]);
 
   const steps: Step[] = [
-    { icon: "shield-checkmark", title: "Welcome to Steward AMR", body: "Antimicrobial-resistance surveillance and stewardship for Ugandan hospitals. Works offline on any device." },
+    { icon: "shield-checkmark", title: "Welcome to AMR", body: "Antimicrobial-resistance surveillance and stewardship for Ugandan hospitals. Works offline on any device." },
     { icon: "people", title: "Patients and antibiotic courses", body: "Register patients, record cultures and antibiotic courses, and complete the 48–72 hour stewardship review." },
     { icon: "pulse", title: t("nav.resistance"), body: "Your hospital antibiogram and resistance indicators are calculated from the lab results your team records." },
     { icon: "cloud-offline", title: t("common.offline"), body: "Data is cached on this device and changes are queued until you reconnect." },

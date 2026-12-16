@@ -85,8 +85,8 @@ export const PALETTES: Record<"light" | "dark", Palette> = {
 };
 
 export const BRANDING = {
-  appName: "Steward AMR",
-  officialName: "Antimicrobial Stewardship Platform",
+  appName: "AMR",
+  officialName: "Antimicrobial Resistance Surveillance & Stewardship",
   origin: "Independent clinical antimicrobial stewardship platform",
   /** Kept for compatibility; resolves to the light palette. Use useTheme() instead. */
   colors: PALETTES.light,

@@ -20,18 +20,18 @@ export default function AboutScreen() {
   const p = (t: string) => <Text style={{ color: colors.text, fontSize: 14, lineHeight: 21, marginBottom: 8 }}>{t}</Text>;
   return (
     <Screen wide={false}>
-      <PageHeader back title="About Steward AMR" subtitle={`Version ${AppVersion}`} />
+      <PageHeader back title="About AMR" subtitle={`Version ${AppVersion}`} />
 
       <Section title="What it is">
         <Card>
-          {p("Steward AMR helps Ugandan hospitals track antimicrobial resistance and use antibiotics well. Clinicians record patients, cultures and antibiotic courses. The app turns those records into a facility antibiogram, resistance alerts and stewardship reports.")}
+          {p("AMR helps Ugandan hospitals track antimicrobial resistance and use antibiotics well. Clinicians record patients, cultures and antibiotic courses. The app turns those records into a facility antibiogram, resistance alerts and stewardship reports.")}
           {p("It works offline. Data you open is saved on the device, and changes you make offline are sent when the connection returns.")}
         </Card>
       </Section>
 
       <Section title="Where the numbers come from">
         <Card>
-          {p("Resistance percentages, trends and alerts are calculated only from laboratory results recorded in Steward AMR. Repeat cultures from the same episode are excluded (WHO GLASS first-isolate rule). Every figure is shown with the number of isolates behind it.")}
+          {p("Resistance percentages, trends and alerts are calculated only from laboratory results recorded in AMR. Repeat cultures from the same episode are excluded (WHO GLASS first-isolate rule). Every figure is shown with the number of isolates behind it.")}
           {p("Where an organism page shows a 'global estimate', that is published reference data, clearly labelled, not your hospital's data.")}
         </Card>
       </Section>

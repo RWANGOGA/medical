@@ -1,6 +1,6 @@
 // Swahili (regional lingua franca). Partial set; falls back to English.
 export const sw: Record<string, string> = {
-  "app.name": "Steward AMR",
+  "app.name": "AMR",
   "app.tagline": "Ufuatiliaji wa upinzani wa vijidudu vya antibiotiki na usimamizi wa matibabu kwa hospitali za Uganda — hufanya kazi nje ya mtandao.",
   "app.badge": "USIMAMIZI WA DAWA · UGANDA",
 

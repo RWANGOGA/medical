@@ -1,6 +1,6 @@
 export const en = {
   // Brand / hero
-  "app.name": "Steward AMR",
+  "app.name": "AMR",
   "app.tagline": "Antimicrobial-resistance surveillance and stewardship for Ugandan hospitals — works offline, on any device.",
   "app.badge": "STEWARDSHIP · UGANDA",
 

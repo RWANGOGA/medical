@@ -78,13 +78,27 @@ async function fetchWithTimeout(url: string, init: RequestInit): Promise<Respons
   }
 }
 
+/** FastAPI returns a string, or for validation errors a list of {loc, msg}. */
+export function formatDetail(detail: unknown): string {
+  if (!detail) return "";
+  if (typeof detail === "string") return detail;
+  if (Array.isArray(detail)) {
+    return detail
+      .map((d: any) => {
+        const field = Array.isArray(d?.loc) ? d.loc.filter((p: any) => p !== "body").join(" ") : "";
+        const msg = String(d?.msg ?? "").replace(/^Value error, /, "");
+        return field && !msg.toLowerCase().includes(String(field).toLowerCase()) ? `${field.replace(/_/g, " ")}: ${msg}` : msg;
+      })
+      .filter(Boolean)
+      .join("\n");
+  }
+  return String(detail);
+}
+
 async function throwIfNotOk(response: Response): Promise<void> {
   if (response.ok) return;
   const errorData = await response.json().catch(() => ({}));
-  throw new ApiError(
-    (errorData as { detail?: string }).detail || `API Error: ${response.status}`,
-    response.status
-  );
+  throw new ApiError(formatDetail((errorData as { detail?: unknown }).detail) || `API Error: ${response.status}`, response.status);
 }
 
 function optimisticRecord(kind: string, body: any, endpoint: string, tempId: number) {

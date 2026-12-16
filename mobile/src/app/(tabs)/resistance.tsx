@@ -314,7 +314,7 @@ export default function ResistanceScreen() {
           {la ? <ActivityIndicator color={colors.primary} /> : abgRows.length ? (
             <AntibiogramTable drugs={stats.drugs} rows={abgRows} />
           ) : (
-            <EmptyState icon="flask-outline" title="No susceptibility results yet" message="Lab results entered in Steward AMR build this table." />
+            <EmptyState icon="flask-outline" title="No susceptibility results yet" message="Lab results entered in AMR build this table." />
           )}
         </Card>
       </Section>

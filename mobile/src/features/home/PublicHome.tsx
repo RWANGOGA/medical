@@ -33,7 +33,7 @@ function InstallBanner() {
       <Callout
         tone="info"
         icon="phone-portrait-outline"
-        title="Use Steward AMR as an app"
+        title="Use AMR as an app"
         action={
           <Pressable onPress={dismiss} accessibilityLabel="Dismiss" hitSlop={10}>
             <Ionicons name="close" size={18} color="#64748B" />
@@ -86,7 +86,7 @@ export function PublicHome() {
     <Screen>
       <InstallBanner />
       <PageHeader
-        eyebrow={role === "student" ? "Student access" : "Antimicrobial stewardship · Uganda"}
+        eyebrow={role === "student" ? "Student access" : "Antimicrobial resistance · Uganda"}
         title={role === "student" ? `Welcome, ${user?.full_name?.split(" ")[0] ?? ""}` : "Know your local resistance before you prescribe"}
         subtitle="Hospital antibiograms built from real culture results, WHO AWaRe guidance and Uganda Clinical Guidelines 2023, working offline on any device."
       />
@@ -112,7 +112,7 @@ export function PublicHome() {
       <Section title="Resistance indicators" style={{ marginTop: 24 }} action={<HospitalPickerCompact value={hospital} onChange={setHospital} />}>
         <IndicatorTiles hospital={hospital} />
         <Text style={[styles.note, { color: colors.subtext }]}>
-          Calculated from first isolates recorded in Steward AMR (WHO GLASS first-isolate rule). Small numbers are shown with their denominators. Interpret them with caution.
+          Calculated from first isolates recorded in AMR (WHO GLASS first-isolate rule). Small numbers are shown with their denominators. Interpret them with caution.
         </Text>
       </Section>
 

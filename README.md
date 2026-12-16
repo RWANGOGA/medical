@@ -1,10 +1,10 @@
-# Steward AMR — Antimicrobial Stewardship for Uganda
+# AMR — Antimicrobial Resistance surveillance & stewardship for Uganda
 
 [![Deploy Web](https://github.com/RWANGOGA/medical/actions/workflows/deploy-web.yml/badge.svg)](https://github.com/RWANGOGA/medical/actions/workflows/deploy-web.yml)
 [![Build APK](https://github.com/RWANGOGA/medical/actions/workflows/build-apk.yml/badge.svg)](https://github.com/RWANGOGA/medical/actions/workflows/build-apk.yml)
 [![Deploy API](https://github.com/RWANGOGA/medical/actions/workflows/deploy-api.yml/badge.svg)](https://github.com/RWANGOGA/medical/actions/workflows/deploy-api.yml)
 
-**Steward AMR** is an antimicrobial-resistance (AMR) surveillance and stewardship
+**AMR** is an antimicrobial-resistance (AMR) surveillance and stewardship
 platform built for Ugandan hospitals. It runs on the web, as an installable PWA,
 and as a native Android app, and it keeps working offline so clinicians in
 low-connectivity settings are never blocked.

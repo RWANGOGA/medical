@@ -1,4 +1,4 @@
-# Steward AMR (mobile)
+# AMR (mobile)
 
 See the project root [`README.md`](../README.md) for full documentation,
 setup, deployment, and feature overview.

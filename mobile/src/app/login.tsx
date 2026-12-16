@@ -46,7 +46,7 @@ export default function LoginScreen() {
   return (
     <AuthLayout
       title="Sign in"
-      subtitle="Steward AMR · antimicrobial stewardship for Ugandan hospitals"
+      subtitle="Antimicrobial resistance surveillance and stewardship for Ugandan hospitals"
       footer={
         <Text style={{ color: colors.subtext, fontSize: 14 }}>
           New here?{" "}

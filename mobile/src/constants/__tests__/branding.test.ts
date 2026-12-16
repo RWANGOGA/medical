@@ -54,7 +54,7 @@ describe("PALETTES", () => {
 
 describe("BRANDING", () => {
   it("exposes neutral professional identity fields", () => {
-    expect(BRANDING.appName).toBe("Steward AMR");
+    expect(BRANDING.appName).toBe("AMR");
     expect(BRANDING.officialName).toBeTruthy();
   });
 

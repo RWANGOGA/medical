@@ -280,3 +280,19 @@ def test_patients_ordered_by_recent_first(client, auth_headers):
     # Most recently added should be first
     assert patients[0]["name"] == "Second Patient"
     assert patients[1]["name"] == "First Patient"
+
+
+def test_lab_result_validation(client, auth_headers):
+    base = {"organism_id": "ecoli", "specimen": "Urine"}
+    bad = [
+        {**base, "susceptibility": {}},
+        {**base, "susceptibility": {"Ceftriaxone": "X"}},
+        {**base, "susceptibility": {"Ceftriaxone": "R"}, "collection_date": "2099-01-01"},
+        {**base, "susceptibility": {"Ceftriaxone": "R"}, "collection_date": "16/12/2026"},
+    ]
+    for payload in bad:
+        assert client.post(f"{LAB_BASE}/results", json=payload, headers=auth_headers).status_code == 422
+    ok = client.post(f"{LAB_BASE}/results", headers=auth_headers,
+                     json={**base, "susceptibility": {"Cefoxitin": "r", "Vancomycin": ""}, "collection_date": "2026-01-05"})
+    assert ok.status_code == 200
+    assert ok.json()["susceptibility"] == {"Cefoxitin": "R"}

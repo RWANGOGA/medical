@@ -99,7 +99,7 @@ export default function ProfileScreen() {
               <Row icon="help-circle-outline" title="Installation help" onPress={() => openInstallHelp().catch(() => undefined)} />
             </>
           ) : null}
-          <Row icon="information-circle-outline" title="About Steward AMR" meta="Standards, data sources and version" onPress={() => router.push("/about")} />
+          <Row icon="information-circle-outline" title="About AMR" meta="Standards, data sources and version" onPress={() => router.push("/about")} />
         </Card>
       </Section>
 

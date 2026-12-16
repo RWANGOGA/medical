@@ -17,10 +17,10 @@ export default function Root({ children }: PropsWithChildren) {
           content="width=device-width, initial-scale=1, shrink-to-fit=no, viewport-fit=cover"
         />
         <meta name="theme-color" content="#0284C7" />
-        <meta name="description" content="Antimicrobial Stewardship Platform - Clinical Decision Support" />
+        <meta name="description" content="AMR — antimicrobial resistance surveillance, stewardship and clinical decision support for Ugandan hospitals" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="default" />
-        <meta name="apple-mobile-web-app-title" content="Steward AMR" />
+        <meta name="apple-mobile-web-app-title" content="AMR" />
         <meta name="mobile-web-app-capable" content="yes" />
 
         {/* PWA manifest — enables the browser "Install app" prompt. */}

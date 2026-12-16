@@ -1,5 +1,5 @@
 /*
- * Steward AMR offline shell service worker.
+ * AMR offline shell service worker.
  *
  * Caches the app shell and static assets so the web version opens without a
  * network connection. Clinical API traffic is deliberately NOT cached here:
