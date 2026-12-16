@@ -114,8 +114,11 @@ def register(payload: RegisterRequest, session: Session = Depends(get_session)):
 @router.post("/login", response_model=TokenResponse)
 def login(payload: LoginRequest, session: Session = Depends(get_session)):
     username = payload.username.strip()
+    # Sign in with either the username or the account email.
     user = session.exec(
-        select(User).where(func.lower(User.username) == username.lower())
+        select(User).where(
+            (func.lower(User.username) == username.lower()) | (func.lower(User.email) == username.lower())
+        )
     ).first()
 
     if not user or not verify_password(payload.password, user.hashed_password):
@@ -131,6 +134,11 @@ def login(payload: LoginRequest, session: Session = Depends(get_session)):
     return _to_response(user, token)
 
 
+def _is_owner(user: User) -> bool:
+    from app.routers.admin import is_owner
+    return is_owner(user)
+
+
 @router.get("/me")
 def get_me(current_user: User = Depends(get_current_user)):
     return {
@@ -144,4 +152,5 @@ def get_me(current_user: User = Depends(get_current_user)):
         "license_number": current_user.license_number or "",
         "approval_status": current_user.approval_status or "approved",
         "created_at": current_user.created_at,
+        "is_owner": _is_owner(current_user),
     }

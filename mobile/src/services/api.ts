@@ -497,8 +497,8 @@ export const api = {
   },
   getReportSummary: (p: ReportParams = {}) => request<any>(`/reports/summary${api.reportQuery(p)}`),
   // AI Assistant
-  sendAssistantMessage: (messages: any) =>
-    request<{ reply: string }>("/assistant/chat", { method: "POST", body: JSON.stringify({ messages }) }),
+  sendAssistantMessage: (messages: { role: "user" | "assistant"; content: string }[]) =>
+    request<{ reply: string; sources: string[]; redacted: boolean }>("/assistant/chat", { method: "POST", body: JSON.stringify({ messages }) }),
 
   // Auth
   login: (username: string, password: string) =>
@@ -547,7 +547,8 @@ export const api = {
     request<any>("/lab/results", { method: "POST", body: JSON.stringify(payload) }),
 
   // Chat
-  getChatMessages: () => request<any[]>("/chat/messages"),
+  getChatMessages: (channel?: string) => request<any[]>(`/chat/messages${channel ? `?channel=${encodeURIComponent(channel)}` : ""}`),
+  getChatChannels: () => request<string[]>("/chat/channels"),
 
   // Guideline AI expansion
   expandGuideline: (id: string) =>

@@ -60,8 +60,14 @@ installable PWA and as an Android app, and keeps working offline.
   latest culture. Resistance mechanisms are respected: a carbapenemase producer
   excludes every beta-lactam, and ESBL bloodstream infection is not offered
   piperacillin-tazobactam in place of a carbapenem (MERINO trial).
-- **Clinical discussion** — real-time chat for verified staff, per hospital.
-- **Clinical assistant** — LLM assistant (Groq) for resistance and dosing questions.
+- **Clinical discussion** — real-time channel per facility for verified staff: replies,
+  reactions, read receipts, edits, voice notes, PDFs, live translation. Auto-reconnect;
+  admins pick any facility channel and can remove messages (logged); replies never cross
+  channels; deleting removes attachments; PDFs are checked and file names sanitised.
+- **Clinical assistant** — AI assistant (Groq) grounded in the facility's own antibiogram,
+  the UCG 2023 regimens in the app and WHO AWaRe groups, with sources shown. Sign-in
+  required, rate-limited, conversation cleared on user change, and national ID, phone,
+  patient numbers and dates are removed before text reaches the AI provider.
 
 **Surveillance**
 - **Resistance** — antibiogram (% susceptible with *n*, CLSI M39 small-sample flag),
@@ -222,7 +228,7 @@ EXPO_PUBLIC_API_URL=http://localhost:8010/api/v1 npx expo start --web
 ## Testing
 
 ```bash
-cd backend && python -m pytest -q          # 161 tests
+cd backend && python -m pytest -q          # 171 tests
 cd mobile  && npx tsc --noEmit && npx jest  # type-check + unit tests
 ```
 
@@ -255,6 +261,23 @@ idempotent), so no manual SQL is needed:
 
 Existing accounts keep `approval_status=approved`; only new self-registrations start
 as `pending`.
+
+## General administrator
+
+The general (owner) administrator is created or promoted at start-up from the server
+environment, so the password is never in the repository. Set these on the API host
+(Render → Environment):
+
+| Variable | Value |
+|---|---|
+| `OWNER_ADMIN_USERNAME` | the admin username |
+| `OWNER_ADMIN_EMAIL` | the admin email |
+| `OWNER_ADMIN_PASSWORD` | at least 8 characters (used only when the account is first created) |
+| `OWNER_ADMIN_NAME` | display name (optional) |
+| `OWNER_ADMIN_RESET_PASSWORD` | `true` once to reset the password from the variable, then remove |
+
+Other administrators cannot demote, suspend or delete this account. Sign in with the
+username or the email.
 
 ## Security and privacy
 

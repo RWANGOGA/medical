@@ -141,7 +141,7 @@ function Sidebar({ pathname }: { pathname: string }) {
         })}
         {role !== "public" && role !== "pending" ? (
           <Pressable
-            onPress={openAssistant}
+            onPress={() => openAssistant()}
             style={({ hovered }: any) => [styles.sideLink, hovered && { backgroundColor: colors.surfaceAlt }]}
             accessibilityRole="button"
           >
@@ -279,7 +279,7 @@ function MobileTopBar() {
         <ConnectionPill />
         {role !== "public" && role !== "pending" ? (
           <Pressable
-            onPress={openAssistant}
+            onPress={() => openAssistant()}
             style={[styles.iconBtn, { backgroundColor: colors.primarySoft }]}
             accessibilityRole="button"
             accessibilityLabel="Open clinical assistant"

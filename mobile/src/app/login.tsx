@@ -55,7 +55,7 @@ export default function LoginScreen() {
       }
     >
       {error ? <View style={{ marginBottom: 14 }}><Callout tone="danger">{error}</Callout></View> : null}
-      <Field label="Username">
+      <Field label="Username or email">
         <Input value={username} onChangeText={setUsername} autoCapitalize="none" autoComplete="username" placeholder="e.g. dr.nakato" />
       </Field>
       <Field label="Password">

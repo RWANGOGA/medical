@@ -100,7 +100,10 @@ export default function StaffScreen() {
                       {status === "pending" ? (
                         <Button size="sm" variant="secondary" label="Reject" onPress={() => act(() => api.rejectStaff(d.id), `${d.full_name} rejected.`)} />
                       ) : null}
-                      {!isMe ? <Button size="sm" variant="ghost" icon={open === d.id ? "chevron-up" : "settings-outline"} label="Manage" onPress={() => setOpen(open === d.id ? null : d.id)} /> : <Badge label="You" />}
+                      {d.is_owner ? <Badge label="General administrator" tone="primary" icon="shield-checkmark" /> : null}
+                      {isMe ? <Badge label="You" /> : !d.is_owner ? (
+                        <Button size="sm" variant="ghost" icon={open === d.id ? "chevron-up" : "settings-outline"} label="Manage" onPress={() => setOpen(open === d.id ? null : d.id)} />
+                      ) : null}
                     </>
                   }
                 />

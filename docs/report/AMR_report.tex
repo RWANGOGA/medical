@@ -41,7 +41,7 @@ Tel: +256\,704\,346\,800}}
 \maketitle
 
 \begin{abstract}
-Antimicrobial resistance (AMR) was associated with an estimated 4.95 million deaths in 2019, with the heaviest burden in sub-Saharan Africa. Hospitals in Uganda that want to act on it need three things at the bedside and in the laboratory: a reliable record of which organisms are resistant to which drugs, a measure of how much of each antibiotic is being used, and guidance that turns both into a treatment choice. This report describes AMR, a cross-platform application (Android, iOS and web) built with Expo and React Native on the client and FastAPI with PostgreSQL on the server. The system links every laboratory result to a registered patient, applies the WHO GLASS first-isolate rule, computes local antibiograms and the WHO resistance indicators (third-generation-cephalosporin-resistant \textit{E.~coli}, MRSA and carbapenem-resistant Enterobacterales), and measures consumption in WHO defined daily doses (DDD) and days of therapy per 100 patient-days with the AWaRe breakdown. A clinical decision support module combines these data with the Uganda Clinical Guidelines. Long data-entry tasks were redesigned as step-by-step wizards that run inside a constant navigation shell, with searchable drop-down lists replacing free text. The backend is covered by 161 automated tests. The report documents the design, the data model, the calculations, every main screen and the evaluation, and closes with the limitations that remain.
+Antimicrobial resistance (AMR) was associated with an estimated 4.95 million deaths in 2019, with the heaviest burden in sub-Saharan Africa. Hospitals in Uganda that want to act on it need three things at the bedside and in the laboratory: a reliable record of which organisms are resistant to which drugs, a measure of how much of each antibiotic is being used, and guidance that turns both into a treatment choice. This report describes AMR, a cross-platform application (Android, iOS and web) built with Expo and React Native on the client and FastAPI with PostgreSQL on the server. The system links every laboratory result to a registered patient, applies the WHO GLASS first-isolate rule, computes local antibiograms and the WHO resistance indicators (third-generation-cephalosporin-resistant \textit{E.~coli}, MRSA and carbapenem-resistant Enterobacterales), and measures consumption in WHO defined daily doses (DDD) and days of therapy per 100 patient-days with the AWaRe breakdown. A clinical decision support module combines these data with the Uganda Clinical Guidelines. Long data-entry tasks were redesigned as step-by-step wizards that run inside a constant navigation shell, with searchable drop-down lists replacing free text. The backend is covered by 171 automated tests. The report documents the design, the data model, the calculations, every main screen and the evaluation, and closes with the limitations that remain.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -320,6 +320,14 @@ Deleting a patient now keeps the isolates and antibiotic use for surveillance bu
 \label{fig:admin}
 \end{figure*}
 
+\subsection{Clinical discussion and assistant}
+The clinical discussion is a real-time channel per facility over a WebSocket. The audit found that a reply could quote a message from another facility's channel, that deleting a message left its voice note or document downloadable, that the server accepted any file as a ``PDF'' and wrote it to the phone under a name chosen by the sender, that voice notes recorded on Android were stored in a form that could not be played back, that a second device signed in as the same person silently stopped receiving messages, that a suspended account kept its open connection, and that a dropped connection was never re-established. All were fixed: replies are confined to one channel, deletion removes attachments, documents must start with a PDF signature and names are sanitised, audio is stored as a playable data URI, each person may hold several connections, the account is re-checked on every event, and the app reconnects with back-off and reloads history. Administrators now choose which facility channel to read and post in and can remove any message, which is recorded in the activity log; senders are limited to 15 messages per 10 seconds.
+
+The clinical assistant previously answered anyone without signing in, accepted a client-supplied ``system'' message that could override its instructions, failed after about ten turns, and kept the previous user's conversation on a shared computer. It now requires sign-in, accepts only user and assistant turns, sends the latest twelve, is rate-limited, and clears the conversation when the user changes. Each answer is grounded in the facility's own antibiogram (with isolate counts), the Uganda Clinical Guidelines regimens held in the app and the AWaRe group of each drug, and the sources are shown under the answer. Ugandan national ID numbers, phone numbers, facility patient numbers and dates are removed before any text is sent to the model provider. The translator for the discussion accepts only its listed languages, caches results and is rate-limited.
+
+\subsection{General administrator}
+The general administrator account is created, or promoted, at server start-up from three environment variables (username, email and password), so the password is never stored in the code or the repository. Other administrators cannot demote, suspend or delete this account, and it is restored to administrator if changed directly in the database. Users can now sign in with either their username or their email.
+
 \subsection{Home pages}
 Each role has its own home. The public landing page (Fig.~\ref{fig:home}) opens with a headline, a search box and live counts of first isolates, reporting facilities, organisms and antibiotics, followed by what the system does, the resistance indicators, how data flow from the laboratory to the prescriber, the WHO 2024 priority pathogens and the sources used. Checking that page, we found the priority list still used the 2017 grading for carbapenem-resistant \textit{P.~aeruginosa}, which the 2024 list moved from critical to high, and a typhoid note that contradicted the national guideline; both were corrected. The clinician home now shows laboratory results and the Access share for the last seven days instead of a count capped at six, and recent results open the patient record.
 
@@ -348,7 +356,7 @@ Fig.~\ref{fig:phones} shows the same features on a 390\,px phone screen. The bot
 \section{Testing and Evaluation}
 %=====================================================================
 \subsection{Automated tests}
-The backend has 161 tests written with pytest that run against an in-memory SQLite database (Table~\ref{tab:tests}). They check the calculations with hand-worked values (for example that ceftriaxone 2\,g once daily equals 1.00 DDD per day), the security rules (role checks, hospital scoping, pending accounts) and the regressions fixed during this work. The client has 20 Jest tests and passes the TypeScript compiler with no errors.
+The backend has 171 tests written with pytest that run against an in-memory SQLite database (Table~\ref{tab:tests}). They check the calculations with hand-worked values (for example that ceftriaxone 2\,g once daily equals 1.00 DDD per day), the security rules (role checks, hospital scoping, pending accounts) and the regressions fixed during this work. The client has 20 Jest tests and passes the TypeScript compiler with no errors.
 
 \begin{table}[!t]
 \caption{Backend test suite by area}
@@ -365,8 +373,8 @@ Patients, identity, stratification, search & 34 \\ \hline
 Report, guidelines, publications, search & 12 \\ \hline
 Administration controls & 5 \\ \hline
 Authentication, roles, administration, security & 33 \\ \hline
-Audit and assistant & 3 \\ \hline
-\textbf{Total} & \textbf{161} \\ \hline
+Audit, assistant, discussion, owner admin & 13 \\ \hline
+\textbf{Total} & \textbf{171} \\ \hline
 \end{tabular}
 \end{table}
 
@@ -399,6 +407,8 @@ Delete buttons did nothing on the web & Cross-platform confirmation \\ \hline
 Buttons inside list rows disabled on the web & Rows without an action are no longer pressable \\ \hline
 Deleting an account or patient with linked rows failed & Linked rows handled; surveillance data kept \\ \hline
 Typhoid protocol contradicted UCG 2023 & Ciprofloxacin first, ceftriaxone second \\ \hline
+Assistant open to anyone; client could send system prompts & Sign-in, roles locked, identifiers removed \\ \hline
+Chat reply could quote another facility; deleted files kept & Replies per channel; deletion removes files \\ \hline
 \end{tabular}
 \end{table}
 

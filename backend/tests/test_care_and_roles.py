@@ -89,3 +89,42 @@ def test_admin_counts_hospitals_from_all_sources(client):
     stats = client.get("/api/v1/admin/dashboard", headers={"Authorization": f"Bearer {token}"}).json()
     assert stats["total_hospitals"] >= 2  # seeded Mulago + Jinja even with one doctor
     assert "pending_verification" in stats
+
+
+def test_chat_channels_and_paging(client, auth_headers):
+    channels = client.get("/api/v1/chat/channels", headers=auth_headers).json()
+    assert channels == ["Test Hospital"]
+    assert client.get("/api/v1/chat/messages?before_id=1", headers=auth_headers).json() == []
+
+
+def test_chat_websocket_validates_events(client, auth_headers):
+    token = auth_headers["Authorization"].split()[1]
+    with client.websocket_connect(f"/api/v1/chat/ws?token={token}") as ws:
+        assert ws.receive_json()["type"] == "presence"
+        ws.send_json({"type": "reaction", "id": "not-a-number", "emoji": "👍"})
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json({"type": "send", "message": "", "file_data": "aGVsbG8gd29ybGQ=", "file_name": "../../evil.exe"})
+        assert "PDF" in ws.receive_json()["message"]
+        ws.send_json({"type": "send", "message": "Ward round at 9", "reply_to_id": 999999})
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json({"type": "send", "message": "Ward round at 9"})
+        msg = ws.receive_json()
+        assert msg["type"] == "message" and msg["sender_hospital"] == "Test Hospital"
+        ws.send_json({"type": "reaction", "id": msg["id"], "emoji": "<script>"})
+        assert ws.receive_json()["type"] == "error"
+        ws.send_json({"type": "delete", "id": msg["id"]})
+        assert ws.receive_json() == {"type": "delete", "id": msg["id"]}
+        ws.send_json({"type": "edit", "id": msg["id"], "message": "undelete me"})
+        assert "deleted" in ws.receive_json()["message"]
+    hist = client.get("/api/v1/chat/messages", headers=auth_headers).json()
+    gone = next(m for m in hist if m["id"] == msg["id"])
+    assert gone["is_deleted"] and gone["message"] == "This message was deleted"
+
+
+def test_pdf_attachment_name_is_sanitised():
+    import base64
+    from app.routers.chat import _clean_file
+
+    data = base64.b64encode(b"%PDF-1.4 test").decode()
+    _, name = _clean_file(data, "../../etc/passwd")
+    assert "/" not in name and name.endswith(".pdf")

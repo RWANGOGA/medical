@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
   View, Text, StyleSheet, FlatList, TextInput, TouchableOpacity,
-  KeyboardAvoidingView, Platform, Alert, ScrollView, Linking,
+  KeyboardAvoidingView, Platform, ScrollView, Linking,
   Animated, Modal, Pressable, ActivityIndicator,
 } from "react-native";
 import {
@@ -26,11 +26,30 @@ import { UGANDA_TIME_ZONE } from "../constants/uganda";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
 import { confirmAction } from "../utils/confirm";
+import { Select } from "../components/select";
 
 const API_BASE = process.env.EXPO_PUBLIC_API_URL || "http://localhost:8002/api/v1";
 const WS_BASE = API_BASE.replace("http", "ws") + "/chat/ws";
 const LANGUAGES = ["English", "Swahili", "Luganda", "French", "Arabic"];
 const QUICK_REACTIONS = ["👍", "✅", "🙏", "❤️", "⚠️", "🔥"];
+
+/** Read a picked or recorded file as a data URI, on native and on the web. */
+async function readAsDataUri(uri: string, mime: string): Promise<string> {
+  if (Platform.OS === "web" || uri.startsWith("blob:") || uri.startsWith("data:")) {
+    if (uri.startsWith("data:")) return uri;
+    const blob = await (await fetch(uri)).blob();
+    return await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result).replace(/^data:[^,]*,/, `data:${(blob.type || mime).split(";")[0]};base64,`));
+      reader.onerror = () => reject(reader.error);
+      reader.readAsDataURL(blob);
+    });
+  }
+  const base64 = await FileSystem.readAsStringAsync(uri, { encoding: FileSystem.EncodingType.Base64 });
+  return `data:${mime};base64,${base64}`;
+}
+
+const deletedVersion = (m: any) => ({ ...m, is_deleted: true, message: "This message was deleted", audio_data: null, file_data: null, file_name: null, reactions: [] });
 
 const fmtTime = (iso: string) =>
   new Date(iso).toLocaleTimeString([], {
@@ -113,6 +132,12 @@ export default function ChatScreen() {
 
   const [editing, setEditing] = useState<{ id: number; text: string } | null>(null);
   const [highlightId, setHighlightId] = useState<number | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const isAdmin = user?.role === "admin";
+  const [channel, setChannel] = useState<string>("");
+  const channelRef = useRef("");
+  const activeChannel = isAdmin ? channel : user?.hospital || "";
+  useEffect(() => { channelRef.current = activeChannel; }, [activeChannel]);
   const highlightTimeout = useRef<any>(null);
 
   const wsRef = useRef<WebSocket | null>(null);
@@ -133,20 +158,35 @@ export default function ChatScreen() {
     }
   }, [authLoading, isAuthenticated]);
 
-  // Only fetch chat history if authenticated
+  // Administrators pick which facility channel to read and post in.
+  const [channels, setChannels] = useState<string[]>([]);
   useEffect(() => {
-    if (!isAuthenticated) return;
-    (async () => {
+    if (!isAuthenticated || !isAdmin) return;
+    api.getChatChannels().then((list) => {
+      setChannels(list);
+      setChannel((c) => c || list[0] || "");
+    }).catch(() => undefined);
+  }, [isAuthenticated, isAdmin]);
+
+  const loadHistory = useRef(async () => {});
+  useEffect(() => {
+    loadHistory.current = async () => {
+      if (isAdmin && !channel) return;
       try {
-        const hist = await api.getChatMessages();
+        const hist = await api.getChatMessages(isAdmin ? channel : undefined);
         setMessages(hist);
-      } catch {}
-    })();
-  }, [isAuthenticated]);
+      } catch {
+        setNotice("Could not load earlier messages.");
+      }
+    };
+    if (isAuthenticated) loadHistory.current();
+  }, [isAuthenticated, isAdmin, channel]);
 
   useEffect(() => {
     let socket: WebSocket | null = null;
     let cancelled = false;
+    let attempt = 0;
+    let retry: ReturnType<typeof setTimeout> | null = null;
 
     const connect = async () => {
       const token = await getStoredToken();
@@ -156,6 +196,9 @@ export default function ChatScreen() {
 
       socket.onopen = () => {
         setConnected(true);
+        // After a reconnect, reload history so nothing sent meanwhile is missed.
+        if (attempt > 0) loadHistory.current();
+        attempt = 0;
         if (!joinedOnceRef.current) {
           joinedOnceRef.current = true;
           setSystemEvents((ev) => [
@@ -164,7 +207,17 @@ export default function ChatScreen() {
           ]);
         }
       };
-      socket.onclose = () => setConnected(false);
+      socket.onclose = (ev) => {
+        setConnected(false);
+        if (cancelled || ev.code === 1008) {
+          if (ev.code === 1008) setNotice("Your access to the discussion has ended. Sign in again or contact your administrator.");
+          return;
+        }
+        // Reconnect with back-off: 1 s, 2 s, 4 s … up to 30 s.
+        const delay = Math.min(30000, 1000 * 2 ** attempt);
+        attempt += 1;
+        retry = setTimeout(connect, delay);
+      };
 
       socket.onmessage = (event) => {
         try {
@@ -188,7 +241,11 @@ export default function ChatScreen() {
             list.forEach((d: any) => (map[d.id] = d));
             prevOnlineRef.current = map;
             setOnline(list);
+          } else if (data.type === "error") {
+            setNotice(data.message || "That action could not be completed.");
           } else if (data.type === "message") {
+            // Administrators receive every channel; show only the one open.
+            if (channelRef.current && data.sender_hospital !== channelRef.current) return;
             setMessages((prev) => (prev.some((m) => m.id === data.id) ? prev : [...prev, data]));
             if (data.sender_id !== user?.id) {
               setLastIncoming(data.created_at);
@@ -198,7 +255,7 @@ export default function ChatScreen() {
               }
             }
           } else if (data.type === "delete") {
-            setMessages((prev) => prev.filter((m) => m.id !== data.id));
+            setMessages((prev) => prev.map((m) => (m.id === data.id ? deletedVersion(m) : m)));
           } else if (data.type === "reaction") {
             setMessages((prev) => prev.map((m) => (m.id === data.id ? { ...m, reactions: data.reactions } : m)));
           } else if (data.type === "edit") {
@@ -213,15 +270,17 @@ export default function ChatScreen() {
     connect();
     return () => {
       cancelled = true;
+      if (retry) clearTimeout(retry);
       socket?.close();
     };
   }, []);
 
   useEffect(() => {
     if (language === "English") return;
-    const missing = messages.filter(
+    // Only the latest 30 messages, so switching language does not fire hundreds of requests.
+    const missing = messages.slice(-30).filter(
       (m) =>
-        m.sender_id !== user?.id && !m.audio_data && !m.file_data && m.message &&
+        m.sender_id !== user?.id && !m.audio_data && !m.file_data && !m.is_deleted && m.message &&
         !translations[`${m.id}:${language}`] && !translatingRef.current.has(`${m.id}:${language}`)
     );
     missing.forEach(async (m) => {
@@ -294,7 +353,7 @@ export default function ChatScreen() {
       if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
         wsRef.current.send(JSON.stringify({ type: "delete", id: m.id }));
       }
-      setMessages((prev) => prev.filter((x) => x.id !== m.id));
+      setMessages((prev) => prev.map((x) => (x.id === m.id ? deletedVersion(x) : x)));
     });
   };
 
@@ -307,9 +366,7 @@ export default function ChatScreen() {
     if (!editing) return;
     const text = editing.text.trim();
     if (!text) return;
-    if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-      wsRef.current.send(JSON.stringify({ type: "edit", id: editing.id, message: text }));
-    }
+    if (!sendPayload({ type: "edit", id: editing.id, message: text })) return;
     setMessages((prev) => prev.map((m) => (m.id === editing.id ? { ...m, message: text, is_edited: true } : m)));
     setEditing(null);
   };
@@ -352,19 +409,30 @@ export default function ChatScreen() {
     highlightTimeout.current = setTimeout(() => setHighlightId(null), 1200);
   };
 
+  /** Send over the socket, telling the user instead of failing silently. */
+  const sendPayload = (payload: Record<string, any>) => {
+    if (!wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) {
+      setNotice("Not connected. Your message was not sent; it will be possible again once reconnected.");
+      return false;
+    }
+    wsRef.current.send(JSON.stringify({ ...payload, channel: isAdmin ? channel : undefined }));
+    return true;
+  };
+
   const send = () => {
     const text = input.trim();
-    if ((!text && !replyTo) || !wsRef.current || wsRef.current.readyState !== WebSocket.OPEN) return;
-    wsRef.current.send(JSON.stringify({ type: "send", message: text, reply_to_id: replyTo?.id || null }));
-    setInput("");
-    setReplyTo(null);
+    if (!text) return;
+    if (sendPayload({ type: "send", message: text, reply_to_id: replyTo?.id || null })) {
+      setInput("");
+      setReplyTo(null);
+    }
   };
 
   const startRecording = async () => {
     try {
       const status = await requestRecordingPermissionsAsync();
       if (!status.granted) {
-        Alert.alert("Permission Required", "Please allow microphone access to record voice notes.");
+        setNotice("Allow microphone access to record voice notes.");
         return;
       }
       await setAudioModeAsync({ allowsRecording: true, playsInSilentMode: true });
@@ -372,7 +440,7 @@ export default function ChatScreen() {
       audioRecorder.record();
       setIsRecording(true);
     } catch {
-      Alert.alert("Error", "Failed to start recording.");
+      setNotice("Recording could not start on this device.");
     }
   };
 
@@ -385,22 +453,11 @@ export default function ChatScreen() {
 
       await setAudioModeAsync({ allowsRecording: false });
 
-      // More reliable native file reading
-      const base64 = await FileSystem.readAsStringAsync(uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
-          type: "send",
-          message: "",
-          audio: base64,
-          reply_to_id: replyTo?.id || null,
-        }));
-      }
-      setReplyTo(null);
+      // A data URI plays everywhere; the old raw base64 could not be played back.
+      const audio = await readAsDataUri(uri, "audio/mp4");
+      if (sendPayload({ type: "send", message: "", audio, reply_to_id: replyTo?.id || null })) setReplyTo(null);
     } catch {
-      Alert.alert("Error", "Failed to save recording.");
+      setNotice("The recording could not be saved.");
     }
   };
 
@@ -421,7 +478,8 @@ export default function ChatScreen() {
         playerRef.current = null;
       }
 
-      const player = createAudioPlayer({ uri: message.audio_data });
+      const src = message.audio_data.startsWith("data:") ? message.audio_data : `data:audio/mp4;base64,${message.audio_data}`;
+      const player = createAudioPlayer({ uri: src });
       playerRef.current = player;
       setPlayingId(message.id);
 
@@ -435,7 +493,7 @@ export default function ChatScreen() {
 
       player.play();
     } catch {
-      Alert.alert("Error", "Failed to play audio.");
+      setNotice("This voice note could not be played.");
     }
   };
 
@@ -445,27 +503,16 @@ export default function ChatScreen() {
       if (res.canceled || !res.assets?.length) return;
       const asset = res.assets[0];
       if ((asset.size || 0) > 2 * 1024 * 1024) {
-        Alert.alert("File too large", "Please share PDFs under 2 MB.");
+        setNotice("Please share PDFs under 2 MB.");
         return;
       }
-
-      // Direct base64 string conversion via FileSystem (more stable than FileReader on native)
-      const base64 = await FileSystem.readAsStringAsync(asset.uri, {
-        encoding: FileSystem.EncodingType.Base64,
-      });
-
-      if (wsRef.current && wsRef.current.readyState === WebSocket.OPEN) {
-        wsRef.current.send(JSON.stringify({
-          type: "send",
-          message: "",
-          file_data: base64,
-          file_name: asset.name || "document.pdf",
-          reply_to_id: replyTo?.id || null,
-        }));
+      const dataUri = await readAsDataUri(asset.uri, "application/pdf");
+      const base64 = dataUri.split(",", 2)[1];
+      if (sendPayload({ type: "send", message: "", file_data: base64, file_name: asset.name || "document.pdf", reply_to_id: replyTo?.id || null })) {
+        setReplyTo(null);
       }
-      setReplyTo(null);
     } catch {
-      Alert.alert("Error", "Could not attach the PDF.");
+      setNotice("Could not attach the PDF.");
     }
   };
 
@@ -478,12 +525,14 @@ export default function ChatScreen() {
         const blob = new Blob([new Uint8Array(byteNumbers)], { type: "application/pdf" });
         window.open(URL.createObjectURL(blob), "_blank");
       } else {
-        const path = `${Paths.cache.uri}${m.file_name || "document.pdf"}`;
+        // The name came from another user: keep only safe characters, so it cannot point outside the cache.
+        const safe = (m.file_name || "document.pdf").replace(/[^A-Za-z0-9._-]/g, "_").replace(/^\.+/, "") || "document.pdf";
+        const path = `${Paths.cache.uri}${safe}`;
         await FileSystem.writeAsStringAsync(path, m.file_data, { encoding: FileSystem.EncodingType.Base64 });
         await Linking.openURL(path);
       }
     } catch {
-      Alert.alert("Error", "Could not open the PDF.");
+      setNotice("Could not open the PDF.");
     }
   };
 
@@ -707,6 +756,29 @@ export default function ChatScreen() {
         </ScrollView>
       </View>
 
+      {isAdmin ? (
+        <View style={styles.channelBar}>
+          <Text style={styles.channelLabel}>Facility channel</Text>
+          <View style={{ flex: 1, maxWidth: 380 }}>
+            <Select value={channel} onChange={setChannel} searchable={channels.length > 6} title="Facility channel"
+              placeholder="Choose a facility" options={channels.map((c) => ({ value: c, label: c }))} />
+          </View>
+        </View>
+      ) : null}
+      {!connected ? (
+        <View style={[styles.banner, { backgroundColor: colors.watch + "22" }]}>
+          <ActivityIndicator size="small" color={colors.watch} />
+          <Text style={[styles.bannerText, { color: colors.text }]}>Reconnecting… messages can be sent again once connected.</Text>
+        </View>
+      ) : null}
+      {notice ? (
+        <Pressable onPress={() => setNotice(null)} style={[styles.banner, { backgroundColor: colors.dangerSoft }]} accessibilityLabel="Dismiss">
+          <Ionicons name="alert-circle" size={16} color={colors.reserve} />
+          <Text style={[styles.bannerText, { color: colors.text }]}>{notice}</Text>
+          <Ionicons name="close" size={16} color={colors.subtext} />
+        </Pressable>
+      ) : null}
+
       <FlatList
         ref={listRef}
         data={items}
@@ -725,7 +797,7 @@ export default function ChatScreen() {
             </View>
             <Text style={styles.introTitle}>Clinical Discussion</Text>
             <Text style={styles.introDesc}>
-              This is the start of the clinical channel for {user?.hospital || "your facility"}. Only verified clinical staff at your facility can read and post here. Do not share patient identifiers you do not need.
+              This is the start of the clinical channel for {(isAdmin ? channel : user?.hospital) || "your facility"}. Only verified clinical staff at the facility can read and post here. Share only the patient details the discussion needs.
             </Text>
           </View>
         }
@@ -764,7 +836,7 @@ export default function ChatScreen() {
                 <Text style={styles.menuItemText}>Edit</Text>
               </TouchableOpacity>
             ) : null}
-            {menuMine ? (
+            {(menuMine || isAdmin) && menuMsg && !menuMsg.is_deleted ? (
               <TouchableOpacity style={styles.menuItem} onPress={() => menuMsg && handleDelete(menuMsg)}>
                 <Ionicons name="trash-outline" size={20} color={colors.reserve} />
                 <Text style={[styles.menuItemText, { color: colors.reserve }]}>Delete</Text>
@@ -820,20 +892,22 @@ export default function ChatScreen() {
             style={styles.input}
             value={input}
             onChangeText={setInput}
-            placeholder="Write to Clinical Discussion…"
+            placeholder={isAdmin && !channel ? "Choose a facility channel first" : "Write to Clinical Discussion…"}
+            editable={!isAdmin || !!channel}
+            maxLength={5000}
             placeholderTextColor={colors.subtext}
             multiline
           />
         </View>
 
         <View style={styles.toolbar}>
-          <TouchableOpacity style={styles.toolBtn} onPress={pickPdf}>
+          <TouchableOpacity style={styles.toolBtn} onPress={pickPdf} accessibilityLabel="Attach a PDF">
             <Ionicons name="document-attach-outline" size={18} color={colors.subtext} />
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.toolBtn, isRecording && styles.toolBtnRec]} onPress={isRecording ? stopRecording : startRecording}>
+          <TouchableOpacity style={[styles.toolBtn, isRecording && styles.toolBtnRec]} onPress={isRecording ? stopRecording : startRecording} accessibilityLabel={isRecording ? "Stop and send voice note" : "Record a voice note"}>
             <Ionicons name={isRecording ? "stop" : "mic"} size={18} color={isRecording ? colors.onPrimary : colors.subtext} />
           </TouchableOpacity>
-          <TouchableOpacity style={[styles.sendBtn, !input.trim() && styles.sendBtnDisabled]} onPress={send}>
+          <TouchableOpacity style={[styles.sendBtn, !input.trim() && styles.sendBtnDisabled]} onPress={send} accessibilityLabel="Send message" disabled={!input.trim()}>
             <Ionicons name="send" size={16} color={colors.onPrimary} />
           </TouchableOpacity>
         </View>
@@ -844,6 +918,10 @@ export default function ChatScreen() {
 
 function makeStyles(c: Palette) {
   return StyleSheet.create({
+    channelBar: { flexDirection: "row", alignItems: "center", gap: 10, paddingHorizontal: 16, paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: c.border, backgroundColor: c.surface },
+    channelLabel: { fontSize: 12, fontWeight: "700", color: c.subtext },
+    banner: { flexDirection: "row", alignItems: "center", gap: 8, paddingHorizontal: 16, paddingVertical: 8 },
+    bannerText: { flex: 1, fontSize: 13 },
     container: { flex: 1, backgroundColor: c.background },
 
     // ---- header ----

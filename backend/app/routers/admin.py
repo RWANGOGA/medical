@@ -19,6 +19,18 @@ STAFF_ROLES = ["doctor", "nurse", "pharmacist", "lab_attendant", "student"]
 ALL_ROLES = STAFF_ROLES + ["admin"]
 
 
+def is_owner(user: User) -> bool:
+    """The general administrator configured on the server."""
+    from app.core.config import settings
+
+    return bool(settings.OWNER_ADMIN_USERNAME) and (user.username or "").lower() == settings.OWNER_ADMIN_USERNAME.lower()
+
+
+def _protect_owner(target: User, actor: User, action: str) -> None:
+    if is_owner(target) and target.id != actor.id:
+        raise HTTPException(status_code=403, detail=f"The general administrator cannot be {action} by another account.")
+
+
 def _like(text: str) -> str:
     """LIKE pattern with the user's text matched literally."""
     t = text.strip().lower().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -114,6 +126,7 @@ def list_all_doctors(
                 "approval_status": d.approval_status or "approved",
                 "license_number": d.license_number or "",
                 "created_at": d.created_at,
+                "is_owner": is_owner(d),
             }
             for d in doctors
         ],
@@ -150,6 +163,7 @@ def reject_staff(
         raise HTTPException(status_code=404, detail="User not found")
     if user.role == "admin":
         raise HTTPException(status_code=403, detail="Cannot reject an administrator")
+    _protect_owner(user, admin, "rejected")
     user.approval_status = "rejected"
     session.add(user)
     log_action(session, "STAFF_REJECTED", details=user.username)
@@ -168,6 +182,7 @@ def suspend_doctor(
     doctor = session.get(User, doctor_id)
     if not doctor:
         raise HTTPException(status_code=404, detail="Doctor not found")
+    _protect_owner(doctor, admin, "suspended")
     if doctor.role == "admin":
         raise HTTPException(status_code=403, detail="Cannot suspend another admin")
     if doctor.id == admin.id:
@@ -210,6 +225,7 @@ def delete_doctor(
     doctor = session.get(User, doctor_id)
     if not doctor:
         raise HTTPException(status_code=404, detail="Doctor not found")
+    _protect_owner(doctor, admin, "deleted")
     if doctor.role == "admin":
         raise HTTPException(status_code=403, detail="Cannot delete another admin")
     if doctor.id == admin.id:
@@ -315,6 +331,7 @@ class UserUpdate(BaseModel):
 def _apply_user_update(session: Session, admin: User, user: User, update: UserUpdate) -> User:
     changes = []
     if update.role and update.role != user.role:
+        _protect_owner(user, admin, "demoted")
         if user.id == admin.id:
             raise HTTPException(status_code=403, detail="You cannot change your own role.")
         if update.role == "admin" and ((user.approval_status or "approved") != "approved" or not user.is_active):

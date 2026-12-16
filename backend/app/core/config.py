@@ -41,6 +41,17 @@ class Settings:
     SEED_ADMIN_PASSWORD: str = os.getenv("SEED_ADMIN_PASSWORD", "")
     SEED_DOCTOR_PASSWORD: str = os.getenv("SEED_DOCTOR_PASSWORD", "")
 
+    # The general (owner) administrator, created or promoted at start-up from
+    # the server environment. The password is only used when the account is
+    # first created (or when OWNER_ADMIN_RESET_PASSWORD=true), and is never
+    # stored in the repository. Other administrators cannot demote, suspend
+    # or delete this account.
+    OWNER_ADMIN_USERNAME: str = os.getenv("OWNER_ADMIN_USERNAME", "").strip()
+    OWNER_ADMIN_EMAIL: str = os.getenv("OWNER_ADMIN_EMAIL", "").strip()
+    OWNER_ADMIN_PASSWORD: str = os.getenv("OWNER_ADMIN_PASSWORD", "")
+    OWNER_ADMIN_NAME: str = os.getenv("OWNER_ADMIN_NAME", "General Administrator").strip()
+    OWNER_ADMIN_RESET_PASSWORD: bool = _env_bool("OWNER_ADMIN_RESET_PASSWORD", False)
+
     def __init__(self) -> None:
         if not self.JWT_SECRET:
             if self.ENVIRONMENT == "production":

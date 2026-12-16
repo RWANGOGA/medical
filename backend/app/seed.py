@@ -310,6 +310,8 @@ def seed_database(session: Session):
                 "was provided; skipping demo users."
             )
     
+    ensure_owner_admin(session)
+
     # COMMIT HERE - organisms must be in DB before lab results reference them
     session.commit()
     
@@ -432,3 +434,43 @@ def seed_database(session: Session):
 
     session.commit()
     print("✅ Database seeded successfully with CDS Protocols and AMC reference data!")
+
+def ensure_owner_admin(session) -> None:
+    """Create or promote the general administrator named in the environment."""
+    from sqlalchemy import func
+
+    username = settings.OWNER_ADMIN_USERNAME
+    if not username:
+        return
+    user = session.exec(select(User).where(func.lower(User.username) == username.lower())).first()
+    if user is None:
+        if len(settings.OWNER_ADMIN_PASSWORD) < 8:
+            print("OWNER_ADMIN_USERNAME is set but OWNER_ADMIN_PASSWORD is missing or too short; owner admin not created.")
+            return
+        email = settings.OWNER_ADMIN_EMAIL or f"{username}@amr.local"
+        if session.exec(select(User).where(func.lower(User.email) == email.lower())).first():
+            print(f"Owner admin not created: the email {email} already belongs to another account.")
+            return
+        session.add(User(
+            username=username,
+            email=email,
+            hashed_password=hash_password(settings.OWNER_ADMIN_PASSWORD),
+            full_name=settings.OWNER_ADMIN_NAME,
+            role="admin",
+            hospital="All Hospitals",
+            specialization="System Administration",
+            is_active=True,
+            approval_status="approved",
+        ))
+        print(f"Created general administrator '{username}'.")
+        return
+    changed = False
+    if user.role != "admin" or not user.is_active or (user.approval_status or "approved") != "approved":
+        user.role, user.is_active, user.approval_status = "admin", True, "approved"
+        changed = True
+    if settings.OWNER_ADMIN_RESET_PASSWORD and len(settings.OWNER_ADMIN_PASSWORD) >= 8:
+        user.hashed_password = hash_password(settings.OWNER_ADMIN_PASSWORD)
+        changed = True
+    if changed:
+        session.add(user)
+        print(f"Ensured general administrator '{username}'.")
