@@ -1,6 +1,8 @@
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlmodel import Session, select, or_
-from pydantic import BaseModel, Field
+from datetime import date
+from pydantic import BaseModel, Field, field_validator, model_validator
+from app.services.identity import age_on, normalise_sex, parse_past_date
 from typing import Optional, List
 from datetime import datetime
 
@@ -47,7 +49,51 @@ def _require_patient_access(patient: Patient, current_user: User) -> None:
 # REQUEST / RESPONSE MODELS
 # ============================================================
 
-class PatientCreate(BaseModel):
+class _IdentityRules(BaseModel):
+    """Validation shared by create and update."""
+
+    @field_validator("sex", check_fields=False)
+    @classmethod
+    def _sex(cls, v):
+        return None if v is None else normalise_sex(v)
+
+    @field_validator("date_of_birth", check_fields=False)
+    @classmethod
+    def _dob(cls, v):
+        if v is None or v == "":
+            return v
+        return parse_past_date(v, "date_of_birth").isoformat()
+
+    @field_validator("admission_date", check_fields=False)
+    @classmethod
+    def _admitted(cls, v):
+        if v is None or v == "":
+            return v
+        return parse_past_date(v, "admission_date", earliest=2000).isoformat()
+
+    @field_validator("name", check_fields=False)
+    @classmethod
+    def _name(cls, v):
+        if v is None:
+            return v
+        v = " ".join(v.split())
+        if len(v) < 2:
+            raise ValueError("name is too short")
+        return v
+
+    @model_validator(mode="after")
+    def _dob_age(self):
+        """Age is derived from date of birth when both are given."""
+        dob = getattr(self, "date_of_birth", None)
+        if dob:
+            setattr(self, "age", age_on(date.fromisoformat(dob), date.today()))
+        admitted = getattr(self, "admission_date", None)
+        if dob and admitted and admitted < dob:
+            raise ValueError("admission_date is before date_of_birth")
+        return self
+
+
+class PatientCreate(_IdentityRules):
     name: str = Field(min_length=2, max_length=120)
     national_id: Optional[str] = ""
     hospital: Optional[str] = ""
@@ -64,9 +110,12 @@ class PatientCreate(BaseModel):
     culture_results: Optional[str] = ""
     antibiotic_timeline: List[dict] = []
     ward: Optional[str] = ""
+    date_of_birth: Optional[str] = ""
+    hospital_number: Optional[str] = Field("", max_length=40)
+    admission_date: Optional[str] = ""
 
 
-class PatientUpdate(BaseModel):
+class PatientUpdate(_IdentityRules):
     name: Optional[str] = None
     national_id: Optional[str] = None
     hospital: Optional[str] = None
@@ -85,6 +134,9 @@ class PatientUpdate(BaseModel):
     ward: Optional[str] = None
     status: Optional[str] = None
     outcome_note: Optional[str] = None
+    date_of_birth: Optional[str] = None
+    hospital_number: Optional[str] = Field(None, max_length=40)
+    admission_date: Optional[str] = None
 
 
 class DuplicateCheckRequest(BaseModel):
@@ -92,6 +144,8 @@ class DuplicateCheckRequest(BaseModel):
     age: Optional[int] = None
     sex: Optional[str] = None
     national_id: Optional[str] = ""
+    hospital_number: Optional[str] = ""
+    date_of_birth: Optional[str] = ""
 
 
 class DuplicateMatch(BaseModel):
@@ -160,6 +214,9 @@ def create_patient(
         liver_function=payload.liver_function,
         immunocompromised=payload.immunocompromised,
         ward=payload.ward or "",
+        date_of_birth=payload.date_of_birth or "",
+        hospital_number=(payload.hospital_number or "").strip(),
+        admission_date=payload.admission_date or "",
         diagnosis=payload.diagnosis,
         infection_site=payload.infection_site or "",
         culture_results=payload.culture_results or "",
@@ -223,6 +280,22 @@ def check_duplicate(
             if p.id not in [c.id for c in candidates]:
                 candidates.append(p)
 
+    if payload.hospital_number:
+        for p in session.exec(
+            _scope_to_hospital(
+                select(Patient).where(Patient.hospital_number == payload.hospital_number.strip()),
+                current_user,
+            )
+        ).all():
+            if p.id not in [c.id for c in candidates]:
+                candidates.append(p)
+
+    def _sex(v):
+        try:
+            return normalise_sex(v)
+        except ValueError:
+            return (v or "").lower()
+
     risk_level = "none"
     matches = []
 
@@ -230,14 +303,20 @@ def check_duplicate(
         p_name = (p.name or "").strip().lower()
         same_name = p_name == name
         same_age = payload.age is not None and p.age == payload.age
-        same_sex = (p.sex or "").lower() == (payload.sex or "").lower()
+        same_sex = _sex(p.sex) == _sex(payload.sex)
         same_id = (
             bool(payload.national_id)
             and (p.national_id or "").lower() == payload.national_id.lower()
+        ) or (
+            bool(payload.hospital_number)
+            and (p.hospital_number or "").lower() == payload.hospital_number.strip().lower()
+            and (p.hospital == current_user.hospital or current_user.role == "admin")
         )
+        same_dob = bool(payload.date_of_birth) and (p.date_of_birth or "") == payload.date_of_birth[:10]
 
-        # HIGH = same ID, or same name + age + sex (almost certainly the same person)
-        if same_id or (same_name and same_age and same_sex):
+        # HIGH = same national ID / hospital number, or same name + DOB, or
+        # same name + age + sex (almost certainly the same person)
+        if same_id or (same_name and same_dob) or (same_name and same_age and same_sex):
             risk = "high"
         # MEDIUM = same or overlapping name (possibly the same person)
         elif same_name or name in p_name or p_name in name:

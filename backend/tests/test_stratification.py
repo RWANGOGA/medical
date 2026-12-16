@@ -62,7 +62,7 @@ def test_age_sex_unit_are_stored_on_isolate(client, auth_headers):
         client, auth_headers, age=7, sex="M", unit="Paediatric ward"
     )
     assert result["age"] == 7
-    assert result["sex"] == "M"
+    assert result["sex"] == "Male"  # normalised spelling
     assert result["unit"] == "Paediatric ward"
 
 
@@ -87,7 +87,7 @@ def test_demographics_inherited_from_linked_patient(client, auth_headers):
         sex="",
     )
     assert result["age"] == 69
-    assert result["sex"] == "F"
+    assert result["sex"] == "Female"  # normalised spelling
 
 
 def test_invalid_age_is_rejected(client, auth_headers):

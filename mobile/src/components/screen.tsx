@@ -1,4 +1,4 @@
-import React, { ReactNode } from "react";
+import React, { ReactNode, useEffect, useRef } from "react";
 import {
   KeyboardAvoidingView,
   Platform,
@@ -32,6 +32,8 @@ interface ScreenProps {
   /** Pull-to-refresh */
   refreshing?: boolean;
   onRefresh?: () => void;
+  /** Scroll back to the top whenever this value changes (step-by-step flows). */
+  scrollToTopKey?: string | number;
 }
 
 /**
@@ -49,7 +51,12 @@ export function Screen({
   wide = true,
   refreshing,
   onRefresh,
+  scrollToTopKey,
 }: ScreenProps) {
+  const scrollRef = useRef<ScrollView>(null);
+  useEffect(() => {
+    scrollRef.current?.scrollTo({ y: 0, animated: false });
+  }, [scrollToTopKey]);
   const { colors } = useTheme();
   const { isPhone, isDesktopOrLarger } = useResponsive();
 
@@ -64,6 +71,7 @@ export function Screen({
 
   let body: ReactNode = scroll ? (
     <ScrollView
+      ref={scrollRef}
       style={styles.flex}
       contentContainerStyle={styles.scrollContent}
       keyboardShouldPersistTaps={keyboardShouldPersistTaps}

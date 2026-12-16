@@ -5,12 +5,8 @@ import { api } from "../../services/api";
 import { useTheme } from "../../context/ThemeContext";
 import { AwareBadge, Badge, Button, Callout, Card, Chips, Field, Input } from "../../components/ui";
 
-/** Today's date in Uganda as YYYY-MM-DD. */
-export function kampalaDate(offsetDays = 0) {
-  return new Intl.DateTimeFormat("en-CA", {
-    timeZone: "Africa/Kampala", year: "numeric", month: "2-digit", day: "2-digit",
-  }).format(new Date(Date.now() + offsetDays * 86400000));
-}
+import { kampalaDate } from "../../utils/dates";
+export { kampalaDate };
 
 export function monthsBack(n: number) {
   const [y, m] = kampalaDate().slice(0, 7).split("-").map(Number);

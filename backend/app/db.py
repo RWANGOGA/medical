@@ -64,8 +64,12 @@ def _ensure_new_columns() -> None:
             "age": "INTEGER DEFAULT NULL",
             "sex": "VARCHAR DEFAULT ''",
             "unit": "VARCHAR DEFAULT ''",
+            "lab_number": "VARCHAR DEFAULT ''",
         },
         "patient": {
+            "date_of_birth": "VARCHAR DEFAULT ''",
+            "hospital_number": "VARCHAR DEFAULT ''",
+            "admission_date": "VARCHAR DEFAULT ''",
             "ward": "VARCHAR DEFAULT ''",
             "status": "VARCHAR DEFAULT 'admitted'",
             "outcome_note": "VARCHAR DEFAULT ''",

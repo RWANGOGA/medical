@@ -79,7 +79,7 @@ export default function PatientRecordScreen() {
         back="/patients"
         eyebrow={STATUS_LABEL[status] ?? status}
         title={p.name}
-        subtitle={[`${p.age} y`, p.sex, p.weight_kg ? `${p.weight_kg} kg` : null, p.ward || null, p.hospital].filter(Boolean).join(" · ")}
+        subtitle={[`${p.age} y`, p.sex, p.hospital_number || null, p.weight_kg ? `${p.weight_kg} kg` : null, p.ward || null, p.hospital].filter(Boolean).join(" · ")}
         actions={
           <>
             <Button label="Decision support" icon="medkit-outline" onPress={() => router.push({ pathname: "/cds", params: cdsParams(q.data) } as any)} />
@@ -188,7 +188,10 @@ export default function PatientRecordScreen() {
               <KeyValue label="Renal function" value={p.renal_function || "—"} tone={/normal/i.test(p.renal_function || "Normal") ? undefined : "warning"} />
               <KeyValue label="Liver function" value={p.liver_function || "—"} />
               <KeyValue label="Immunocompromised" value={p.immunocompromised ? "Yes" : "No"} />
+              <KeyValue label="Date of birth" value={p.date_of_birth || "Not recorded (age estimated)"} />
+              <KeyValue label="Hospital number" value={p.hospital_number || "—"} />
               <KeyValue label="National ID" value={p.national_id || "—"} />
+              <KeyValue label="Admitted" value={p.admission_date || "—"} />
               <KeyValue label="Registered" value={`${formatUgandaDate(p.created_at)}${p.entered_by ? ` by ${p.entered_by}` : ""}`} />
             </Card>
           </Section>

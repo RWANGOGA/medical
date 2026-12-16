@@ -223,7 +223,7 @@ export default function ConsumptionScreen() {
                     </View>
                   )) : <Text style={{ color: colors.subtext }}>No data.</Text>}
                   <Text style={[styles.small, { color: colors.subtext, marginTop: 8 }]}>
-                    Only facilities that reported patient-days for a month are included in that month's rate.
+                    Only facilities that reported patient-days for a month are included in that month&apos;s rate.
                   </Text>
                 </Card>
               </Section>

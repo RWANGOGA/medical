@@ -40,7 +40,7 @@ export default function PatientsScreen() {
         if (filter === "admitted" && s !== "admitted") return false;
         if (filter === "discharged" && s === "admitted") return false;
         if (!q) return true;
-        return [p.name, p.national_id, p.diagnosis, p.ward].some((v) => (v ?? "").toLowerCase().includes(q));
+        return [p.name, p.national_id, p.hospital_number, p.diagnosis, p.ward].some((v) => (v ?? "").toLowerCase().includes(q));
       })
       .sort((a: any, b: any) => (b.created_at ?? "").localeCompare(a.created_at ?? ""));
   }, [patients.data, filter, query]);
@@ -53,7 +53,7 @@ export default function PatientsScreen() {
         actions={!isLab ? <Button label="Register patient" icon="person-add-outline" onPress={() => router.push("/add-patient")} /> : undefined}
       />
       <View style={{ gap: 12, marginBottom: 16 }}>
-        <Input value={query} onChangeText={setQuery} placeholder="Search by name, national ID, diagnosis or ward" accessibilityLabel="Search patients" />
+        <Input value={query} onChangeText={setQuery} placeholder="Search by name, national ID, hospital number, diagnosis or ward" accessibilityLabel="Search patients" />
         <Chips options={FILTERS} value={filter} onChange={setFilter} getLabel={(f) => LABEL[f]} />
       </View>
       <Card padded={false}>

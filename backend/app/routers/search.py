@@ -3,6 +3,7 @@ from sqlmodel import Session, select
 from pydantic import BaseModel
 
 from app.db import get_session
+from app.routers.patients import _scope_to_hospital
 from app.models import Patient, User
 from app.services.auth import get_current_user, require_clinical_user
 
@@ -41,11 +42,17 @@ def search_patients(
     # Use ilike for case-insensitive search (works in PostgreSQL and SQLite)
     query_lower = f"%{q.lower()}%"
 
-    statement = select(Patient).where(
-        (Patient.name.ilike(query_lower)) |
-        (Patient.national_id.ilike(query_lower)) |
-        (Patient.diagnosis.ilike(query_lower))
-    )
+    # Same visibility rule as the patient list: own hospital (plus patients
+    # the caller registered); administrators see the network.
+    statement = _scope_to_hospital(
+        select(Patient).where(
+            (Patient.name.ilike(query_lower)) |
+            (Patient.national_id.ilike(query_lower)) |
+            (Patient.hospital_number.ilike(query_lower)) |
+            (Patient.diagnosis.ilike(query_lower))
+        ),
+        current_user,
+    ).limit(50)
 
     patients = session.exec(statement).all()
 

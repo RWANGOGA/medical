@@ -9,6 +9,7 @@ from app.db import get_session
 from app.models import LabResult, Patient, User
 from app.routers.patients import _has_patient_access, _scope_to_hospital
 from app.services.auth import get_current_user, require_clinical_user
+from app.services.identity import normalise_sex, origin_from_admission, patient_age_on
 from app.services.surveillance import (
     ORIGINS,
     ORIGIN_LABELS,
@@ -38,6 +39,7 @@ class LabResultCreate(BaseModel):
     age: Optional[int] = Field(None, ge=0, le=120, description="Patient age in years")
     sex: str = Field("", description="M, F or other local code")
     unit: str = Field("", description="Ward or service, e.g. ICU, Medical ward")
+    lab_number: str = Field("", max_length=40, description="Laboratory accession number")
 
     @field_validator("susceptibility")
     @classmethod
@@ -103,70 +105,108 @@ def create_lab_result(
             detail=f"infection_origin must be one of: {', '.join(sorted(ORIGINS))}",
         )
 
-    # Link to an existing patient the caller can access, or create one.
-    linked_patient_id = payload.patient_id
-    linked_patient = session.get(Patient, linked_patient_id) if linked_patient_id else None
-    if linked_patient_id and linked_patient is None:
-        linked_patient_id = None
+    # A result is linked to a patient only by an explicit patient_id. Matching
+    # by name attached results to the wrong person when two patients shared a
+    # name. Name-only results (e.g. referral isolates) are kept for
+    # surveillance de-duplication but never attached to a patient record.
+    linked_patient = session.get(Patient, payload.patient_id) if payload.patient_id else None
+    if payload.patient_id and linked_patient is None:
+        raise HTTPException(status_code=404, detail="Patient not found.")
     if linked_patient is not None and not _has_patient_access(linked_patient, current_user):
         raise HTTPException(status_code=403, detail="You do not have access to this patient.")
-    if not linked_patient_id and payload.patient_name:
-        existing = session.exec(
-            _scope_to_hospital(
-                select(Patient).where(
-                    Patient.name.ilike(payload.patient_name.strip())
-                ),
-                current_user,
-            )
-        ).first()
-        if existing:
-            linked_patient_id = existing.id
-        # No match: keep the name on the isolate only. Auto-creating a
-        # patient with unknown age and diagnosis polluted the patient list.
 
-    # GLASS / EARS-Net stratification: inherit demographics from the linked
-    # patient when the submitter did not provide them on the isolate itself.
+    collection_date = payload.collection_date or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    collected = date.fromisoformat(collection_date[:10])
+
+    patient_name = payload.patient_name.strip()
     age = payload.age
-    if age is None and linked_patient is not None and linked_patient.age:
-        age = linked_patient.age
     sex = payload.sex.strip()
-    if not sex and linked_patient is not None:
-        sex = linked_patient.sex or ""
+    unit = payload.unit.strip()
+    if linked_patient is not None:
+        # The patient record is the source of truth for identity.
+        if linked_patient.date_of_birth and collected < date.fromisoformat(linked_patient.date_of_birth[:10]):
+            raise HTTPException(status_code=422, detail="Collection date is before the patient's date of birth.")
+        hospital = linked_patient.hospital or hospital
+        patient_name = linked_patient.name
+        age = patient_age_on(linked_patient, collected)
+        sex = linked_patient.sex or sex
+        unit = unit or linked_patient.ward or ""
+        if origin == "unknown":
+            origin = origin_from_admission(linked_patient, collected) or origin
+    if sex:
+        try:
+            sex = normalise_sex(sex)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc))
 
-    collection_date = payload.collection_date or datetime.now(timezone.utc).strftime(
-        "%Y-%m-%d"
-    )
+    lab_number = payload.lab_number.strip()
+    if lab_number and session.exec(
+        select(LabResult).where(LabResult.lab_number == lab_number, LabResult.hospital == hospital)
+    ).first():
+        raise HTTPException(status_code=409, detail=f"Lab number {lab_number} has already been entered at {hospital}.")
+
     result = LabResult(
-        patient_name=payload.patient_name,
+        patient_name=patient_name,
         organism_id=payload.organism_id,
         specimen=payload.specimen,
         hospital=hospital,
         collection_date=collection_date,
         susceptibility=payload.susceptibility,
         entered_by=current_user.username,
-        patient_id=linked_patient_id,
-        patient_key=patient_key(linked_patient_id, payload.patient_name, hospital),
+        patient_id=linked_patient.id if linked_patient else None,
+        patient_key=patient_key(linked_patient.id if linked_patient else None, patient_name, hospital),
         infection_origin=origin,
         ast_standard=payload.ast_standard.strip(),
         age=age,
         sex=sex,
-        unit=payload.unit.strip(),
+        unit=unit,
+        lab_number=lab_number,
     )
-
-    # GLASS first-isolate rule: repeat isolates from the same patient, pathogen
-    # and specimen within a year are retained for clinical review but excluded
-    # from resistance percentages.
-    candidates = session.exec(
-        select(LabResult).where(LabResult.organism_id == payload.organism_id)
-    ).all()
-    prior = duplicate_of(result, candidates)
-    result.is_first_isolate = prior is None
-    result.duplicate_of = prior
-
     session.add(result)
+    session.flush()
+    _recompute_episode(session, result.patient_key, result.organism_id)
     session.commit()
     session.refresh(result)
     return result
+
+
+def _recompute_episode(session: Session, key: str, organism_id: str) -> None:
+    """Re-apply the GLASS first-isolate rule to one patient and pathogen.
+
+    Needed when a result is back-dated (an older isolate entered later) or
+    deleted, otherwise a repeat isolate could stay excluded forever.
+    """
+    if not key:
+        return
+    rows = session.exec(
+        select(LabResult).where(LabResult.patient_key == key, LabResult.organism_id == organism_id)
+    ).all()
+    rows.sort(key=lambda r: ((r.collection_date or r.created_at or "")[:10], r.id or 0))
+    for i, row in enumerate(rows):
+        prior = duplicate_of(row, rows[:i])
+        row.is_first_isolate = prior is None
+        row.duplicate_of = prior
+        session.add(row)
+
+
+@router.delete("/results/{result_id}")
+def delete_lab_result(
+    result_id: int,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(require_clinical_user),
+):
+    """Remove a mistaken result (the person who entered it, or an admin)."""
+    result = session.get(LabResult, result_id)
+    if not result:
+        raise HTTPException(status_code=404, detail="Lab result not found.")
+    if current_user.role != "admin" and result.entered_by != current_user.username:
+        raise HTTPException(status_code=403, detail="You can only delete results you entered.")
+    key, organism = result.patient_key, result.organism_id
+    session.delete(result)
+    session.flush()
+    _recompute_episode(session, key, organism)
+    session.commit()
+    return {"status": "deleted", "id": result_id}
 
 
 @router.get("/results")

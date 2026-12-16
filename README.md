@@ -59,8 +59,17 @@ four bottom tabs and "More" on phones. Each role gets its own home screen
 
 ## Upgrading an existing deployment
 
-New columns (`patient.ward/status/outcome_note`, `user.approval_status/license_number`)
-are added automatically at start-up. Existing accounts keep `approval_status=approved`,
+New columns are added automatically at start-up (`backend/app/db.py`, additive and
+idempotent), so no manual SQL is needed:
+
+| Table | Column | Purpose |
+|---|---|---|
+| `patient` | `ward`, `status`, `outcome_note` | care episode and outcome |
+| `patient` | `date_of_birth` | exact age at any date (age stays as a fallback) |
+| `patient` | `hospital_number` | facility patient / IP number, used in duplicate checks |
+| `patient` | `admission_date` | classifies isolates as hospital-onset (> 2 days) |
+| `labresult` | `lab_number` | lab accession number, unique per hospital |
+| `user` | `approval_status`, `license_number` | clinical account verification | Existing accounts keep `approval_status=approved`,
 so nobody is locked out; only new self-registrations start as `pending`.
 
 ## Tech stack

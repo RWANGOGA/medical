@@ -219,9 +219,8 @@ def test_lab_result_does_not_invent_patients(client, auth_headers):
     assert "Lab Patient" not in [p["name"] for p in patients]
 
 
-def test_lab_result_links_to_existing_patient(client, auth_headers):
-    """Uploading a lab result with an existing patient name links to that patient."""
-    # Create a patient first
+def test_lab_result_never_links_by_name(client, auth_headers):
+    """Same name is not the same person: only an explicit patient_id links."""
     patient_res = client.post("/api/v1/patients/", json={
         **PATIENT_HOSPITAL_A,
         "name": "Existing Patient",
@@ -229,13 +228,20 @@ def test_lab_result_links_to_existing_patient(client, auth_headers):
     assert patient_res.status_code == 200
     patient_id = patient_res.json()["id"]
 
-    # Upload lab result with same name
-    lab_res = client.post(f"{LAB_BASE}/results", json={
-        **LAB_RESULT_HOSPITAL_C,
-        "patient_name": "Existing Patient",
+    by_name = client.post(f"{LAB_BASE}/results", json={
+        **LAB_RESULT_HOSPITAL_C, "patient_name": "Existing Patient",
     }, headers=auth_headers)
-    assert lab_res.status_code == 200
-    assert lab_res.json()["patient_id"] == patient_id
+    assert by_name.status_code == 200
+    assert by_name.json()["patient_id"] is None
+
+    by_id = client.post(f"{LAB_BASE}/results", json={
+        **LAB_RESULT_HOSPITAL_C, "patient_id": patient_id, "patient_name": "Typo Name",
+    }, headers=auth_headers)
+    assert by_id.status_code == 200
+    body = by_id.json()
+    assert body["patient_id"] == patient_id
+    assert body["patient_name"] == "Existing Patient"  # record is the source of truth
+    assert body["hospital"] == PATIENT_HOSPITAL_A["hospital"]
 
 
 def test_recent_lab_results_endpoint(client, auth_headers):

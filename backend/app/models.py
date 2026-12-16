@@ -103,6 +103,10 @@ class Patient(SQLModel, table=True):
     ward: str = ""
     status: str = "admitted"  # admitted | discharged | transferred | died
     outcome_note: str = ""
+    # True identity and admission details (age goes stale; DOB does not).
+    date_of_birth: str = ""      # YYYY-MM-DD, optional
+    hospital_number: str = Field(default="", index=True)  # facility patient / IP number
+    admission_date: str = ""     # YYYY-MM-DD; drives hospital-onset classification
 
 # --- USER MODEL (AUTH) ---
 class User(SQLModel, table=True):
@@ -161,6 +165,9 @@ class LabResult(SQLModel, table=True):
     age: Optional[int] = None
     sex: str = ""
     unit: str = ""
+    # Laboratory accession number; unique per hospital so a report is not
+    # entered twice.
+    lab_number: str = Field(default="", index=True)
 
 
 class ChatMessage(SQLModel, table=True):
