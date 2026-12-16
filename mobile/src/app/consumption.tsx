@@ -1,391 +1,339 @@
 import React, { useMemo, useState } from "react";
-import {
-  View, Text, StyleSheet, ScrollView, TextInput,
-  TouchableOpacity, ActivityIndicator, Alert,
-} from "react-native";
-import { useRouter } from "expo-router";
+import { Alert, StyleSheet, Text, View } from "react-native";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useRouter } from "expo-router";
 import { api } from "../services/api";
-import { Palette } from "../constants/branding";
 import { useTheme } from "../context/ThemeContext";
 import { useAuth } from "../context/AuthContext";
-import { CONTENT_MAX_WIDTH } from "../components/screen";
 import { Screen } from "../components/screen";
+import {
+  AwareBadge, Badge, Button, Callout, Card, Chips, EmptyState, ErrorState, Grid, LoadingState, PageHeader, Section, StatTile,
+} from "../components/ui";
+import { HospitalPicker } from "../features/surveillance/widgets";
+import { RecordUseForm, PatientDaysForm, monthLabel, monthsBack } from "../features/consumption/forms";
 import { navRole } from "../constants/navigation";
-import { PageHeader } from "../components/ui";
-import { EmptyState } from "../components/empty-state";
+import { formatUgandaDate } from "../constants/uganda";
+import type { Palette } from "../constants/branding";
 
-const ALL = "All Hospitals";
+const PERIODS = ["3m", "12m", "all"] as const;
+const PERIOD_LABEL: Record<string, string> = { "3m": "Last 3 months", "12m": "Last 12 months", all: "All time" };
 
-function awareColor(cat: string, colors: Palette): string {
-  if (cat === "Access") return colors.access;
-  if (cat === "Watch") return colors.watch;
-  if (cat === "Reserve") return colors.reserve;
-  return colors.subtext;
-}
-
-function Metric({ label, value, colors, styles }: any) {
-  return (
-    <View style={[styles.metric, { backgroundColor: colors.background }]}>
-      <Text style={[styles.metricValue, { color: colors.text }]}>{value}</Text>
-      <Text style={[styles.metricLabel, { color: colors.subtext }]}>{label}</Text>
-    </View>
-  );
-}
-
-function AwareBar({ aware, colors, styles, total }: any) {
-  const rows = (aware || []).filter((r: any) => r.ddd > 0);
-  if (!rows.length) return <Text style={styles.empty}>No consumption recorded yet.</Text>;
-  const access = rows.find((r: any) => r.cat === "Access");
-  const target = access?.target ?? 60;
-  return (
-    <View>
-      <View style={[styles.awareTrack, { backgroundColor: colors.background }]}>
-        {rows.map((row: any) => (
-          <View
-            key={row.cat}
-            style={{ width: `${row.pct}%`, backgroundColor: awareColor(row.cat, colors) }}
-          />
-        ))}
-      </View>
-      <View style={styles.awareLegend}>
-        {rows.map((row: any) => (
-          <View key={row.cat} style={styles.legendItem}>
-            <View style={[styles.legendDot, { backgroundColor: awareColor(row.cat, colors) }]} />
-            <Text style={[styles.legendText, { color: colors.subtext }]}>
-              {row.cat} {row.pct}% ({row.ddd} DDD)
-            </Text>
-          </View>
-        ))}
-      </View>
-      {access && (
-        <Text style={[styles.target, { color: access.pct >= target ? colors.access : colors.reserve }]}>
-          WHO target: ≥{target}% Access — currently {access.pct}%
-          {access.pct < target ? " (increase Access prescribing)" : " (target met)"}
-        </Text>
-      )}
-    </View>
-  );
-}
-
-function MonthlyBars({ rows, colors, styles }: any) {
-  const relevant = (rows || []).filter((r: any) => r.ddd_per_100_patient_days !== null);
-  if (!relevant.length) {
-    return (
-      <Text style={styles.empty}>
-        No monthly patient-day denominator recorded. Add one below to see DDD per 100 patient-days.
-      </Text>
-    );
-  }
-  const max = Math.max(...relevant.map((r: any) => r.ddd_per_100_patient_days), 1);
-  return (
-    <View>
-      {relevant.map((row: any) => (
-        <View key={row.month} style={styles.monthRow}>
-          <Text style={[styles.monthLabel, { color: colors.subtext }]}>{row.month}</Text>
-          <View style={[styles.barTrack, { backgroundColor: colors.background }]}>
-            <View
-              style={[
-                styles.barFill,
-                { width: `${(row.ddd_per_100_patient_days / max) * 100}%`, backgroundColor: colors.primary },
-              ]}
-            />
-          </View>
-          <Text style={[styles.barValue, { color: colors.text }]}>{row.ddd_per_100_patient_days}</Text>
-        </View>
-      ))}
-    </View>
-  );
-}
+const awareColor = (cat: string, c: Palette) =>
+  cat === "Access" ? c.access : cat === "Watch" ? c.watch : cat === "Reserve" ? c.reserve : c.subtext;
 
 export default function ConsumptionScreen() {
   const router = useRouter();
+  const qc = useQueryClient();
   const { colors } = useTheme();
-  const { user, isAuthenticated } = useAuth();
-  // Only verified clinical staff can record consumption (the API enforces this too).
-  const canRecord = ["clinician", "lab", "admin"].includes(navRole(user));
-  const styles = useMemo(() => makeStyles(colors), [colors]);
-  const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const role = navRole(user);
+  const canRecord = ["clinician", "lab", "admin"].includes(role);
 
-  const [hospital, setHospital] = useState(ALL);
-  const [showForm, setShowForm] = useState(false);
-  const [showActivity, setShowActivity] = useState(false);
-  const active = hospital === ALL ? undefined : hospital;
+  // Clinicians start on their own facility; the public and admins on all.
+  const [hospital, setHospital] = useState(role === "clinician" || role === "lab" ? user?.hospital ?? "" : "");
+  const [period, setPeriod] = useState<(typeof PERIODS)[number]>("12m");
+  const [form, setForm] = useState<null | "use" | "days">(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [showAllDrugs, setShowAllDrugs] = useState(false);
 
-  const { data: hospitals } = useQuery({ queryKey: ["hospitals"], queryFn: () => api.getHospitals() });
-  const { data: antibiotics } = useQuery({ queryKey: ["antibiotics-public"], queryFn: api.getAntibioticsPublic });
-  const { data: summary, isLoading } = useQuery({
-    queryKey: ["amc-summary", hospital],
-    queryFn: () => api.getAmcSummary(active),
+  const from = period === "3m" ? monthsBack(2) : period === "12m" ? monthsBack(11) : undefined;
+  const summary = useQuery({
+    queryKey: ["amc-summary", hospital, period],
+    queryFn: () => api.getAmcSummary(hospital || undefined, from),
   });
+  const uses = useQuery({ queryKey: ["amc-use"], queryFn: () => api.getAmcUse(20), enabled: canRecord });
+  const activity = useQuery({ queryKey: ["amc-activity"], queryFn: api.getAmcActivity, enabled: canRecord });
 
-  const [drugId, setDrugId] = useState("amoxi");
-  const [unit, setUnit] = useState("");
-  const [startDate, setStartDate] = useState(new Date().toISOString().slice(0, 10));
-  const [duration, setDuration] = useState("7");
-  const [dose, setDose] = useState("");
-  const [saving, setSaving] = useState(false);
+  const recordFor = role === "admin" ? hospital || "" : user?.hospital ?? "";
+  const s = summary.data;
 
-  const [period, setPeriod] = useState(new Date().toISOString().slice(0, 7));
-  const [patientDays, setPatientDays] = useState("");
-  const [savingActivity, setSavingActivity] = useState(false);
-
-  const invalidate = () => {
-    queryClient.invalidateQueries({ queryKey: ["amc-summary"] });
-    queryClient.invalidateQueries({ queryKey: ["amc-use"] });
-    queryClient.invalidateQueries({ queryKey: ["amc-activity"] });
+  const refresh = () => {
+    qc.invalidateQueries({ queryKey: ["amc-summary"] });
+    qc.invalidateQueries({ queryKey: ["amc-use"] });
+    qc.invalidateQueries({ queryKey: ["amc-activity"] });
   };
+  const saved = (msg: string) => { setForm(null); setNotice(msg); refresh(); };
 
-  const submitUse = async () => {
-    const days = Number(duration);
-    if (!drugId || !days || days < 1) {
-      Alert.alert("Missing Data", "Choose an antibiotic and enter a duration of at least 1 day.");
-      return;
-    }
-    setSaving(true);
-    try {
-      await api.recordAmcUse({
-        antibiotic_id: drugId,
-        hospital: active || user?.hospital || "",
-        unit: unit.trim(),
-        start_date: startDate,
-        duration_days: days,
-        daily_dose_mg: dose.trim() ? Number(dose) : null,
-      });
-      invalidate();
-      setShowForm(false);
-      Alert.alert("Saved", "Consumption episode recorded. WHO DDD and AWaRe category applied automatically.");
-    } catch (e: any) {
-      Alert.alert("Error", e.message || "Failed to record use.");
-    } finally {
-      setSaving(false);
-    }
-  };
+  const remove = (row: any) =>
+    Alert.alert("Delete entry", `Delete ${row.antibiotic_name}, ${row.duration_days} days from ${formatUgandaDate(row.start_date)}?`, [
+      { text: "Cancel", style: "cancel" },
+      { text: "Delete", style: "destructive", onPress: async () => {
+        try { await api.deleteAmcUse(row.id); refresh(); }
+        catch (e: any) { Alert.alert("Not deleted", e?.message ?? "Please try again."); }
+      } },
+    ]);
 
-  const submitActivity = async () => {
-    const days = Number(patientDays);
-    if (!period || !days || days < 1) {
-      Alert.alert("Missing Data", "Enter a YYYY-MM period and patient-days.");
-      return;
-    }
-    setSavingActivity(true);
-    try {
-      await api.recordAmcActivity({
-        hospital: active || user?.hospital || "",
-        period,
-        patient_days: days,
-      });
-      invalidate();
-      setShowActivity(false);
-      Alert.alert("Saved", "Monthly denominator updated.");
-    } catch (e: any) {
-      Alert.alert("Error", e.message || "Failed to save denominator.");
-    } finally {
-      setSavingActivity(false);
-    }
-  };
+  const access = s?.aware?.find((a: any) => a.cat === "Access");
+  const reserve = s?.aware?.find((a: any) => a.cat === "Reserve");
+  const withRate = (s?.by_month ?? []).filter((m: any) => m.ddd_per_100_patient_days !== null);
+  const avgRate = withRate.length
+    ? (withRate.reduce((t: number, m: any) => t + m.ddd_per_100_patient_days, 0) / withRate.length)
+    : null;
+  // The current month is still running, so its patient-days aren't due yet.
+  const thisMonth = monthsBack(0);
+  const missingDenoms = (s?.by_month ?? []).filter((m: any) => m.ddd > 0 && !m.patient_days && m.month < thisMonth);
+  const empty = s && s.episodes === 0;
 
-  const drugRows = (summary?.by_drug || []).slice(0, 8);
+  const insights = useMemo(() => {
+    if (!s || empty) return [];
+    const out: { tone: any; title: string; text: string }[] = [];
+    if (access && access.pct < access.target) {
+      out.push({ tone: "warning", title: `Access share ${access.pct}%, below the WHO target of ${access.target}%`,
+        text: "Review Watch antibiotics such as ceftriaxone that could be replaced by Access agents. Check the top antibiotics and wards below." });
+    }
+    if (reserve && reserve.ddd > 0) {
+      out.push({ tone: "danger", title: `Reserve antibiotics used (${reserve.ddd} DDD)`,
+        text: "Reserve agents should be used only for confirmed multidrug-resistant infections, with specialist approval." });
+    }
+    if (missingDenoms.length) {
+      out.push({ tone: "info", title: `${missingDenoms.length} month${missingDenoms.length > 1 ? "s" : ""} without patient-days`,
+        text: `Rates per 100 patient-days can't be calculated for ${missingDenoms.map((m: any) => monthLabel(m.month)).join(", ")}.` });
+    }
+    if (s.estimated_pct >= 30) {
+      out.push({ tone: "info", title: `${s.estimated_pct}% of episodes have no dose`,
+        text: "They are counted at 1 DDD per day. Record dose and frequency on courses for accurate DDDs." });
+    }
+    return out;
+  }, [s, empty]);
+
+  const drugs = s?.by_drug ?? [];
+  const maxDrug = Math.max(...drugs.map((d: any) => d.ddd), 1);
+  const months = s?.by_month ?? [];
+  const maxRate = Math.max(...withRate.map((m: any) => m.ddd_per_100_patient_days), 1);
+  const ownActivity = (activity.data ?? []).filter((a: any) => !recordFor || a.hospital === recordFor);
 
   return (
-    <Screen>
+    <Screen refreshing={summary.isFetching} onRefresh={refresh}>
       <PageHeader
         title="Antibiotic consumption"
-        subtitle="Defined daily doses (WHO ATC/DDD) per 100 patient-days and the AWaRe balance. The WHO target is at least 60% Access antibiotics."
+        subtitle="How much of each antibiotic is used, in WHO defined daily doses (DDD), and how use splits across the AWaRe groups."
+        actions={canRecord ? (
+          <>
+            <Button label="Record use" icon="add" onPress={() => { setForm("use"); setNotice(null); }} />
+            <Button label="Patient-days" icon="calendar-outline" variant="secondary" onPress={() => { setForm("days"); setNotice(null); }} />
+          </>
+        ) : undefined}
       />
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow} contentContainerStyle={{ gap: 8, paddingVertical: 4 }}>
-        {[ALL, ...(hospitals || [])].map((h) => (
-          <TouchableOpacity key={h} style={[styles.chip, hospital === h && styles.chipActive]} onPress={() => setHospital(h)}>
-            <Text style={[styles.chipText, hospital === h && styles.chipTextActive]}>{h}</Text>
-          </TouchableOpacity>
-        ))}
-      </ScrollView>
+      {notice ? (
+        <View style={{ marginBottom: 16 }}>
+          <Callout tone="success" title="Saved">{notice}</Callout>
+        </View>
+      ) : null}
+      {form === "use" ? <RecordUseForm hospital={recordFor} onSaved={saved} onCancel={() => setForm(null)} /> : null}
+      {form === "days" ? <PatientDaysForm hospital={recordFor} existing={activity.data ?? []} onSaved={saved} onCancel={() => setForm(null)} /> : null}
 
-      <View style={styles.column}>
-        {isLoading ? (
-          <ActivityIndicator color={colors.primary} style={{ margin: 30 }} />
-        ) : (
-          <>
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>AWaRe group distribution (DDD)</Text>
-              <AwareBar aware={summary?.aware} colors={colors} styles={styles} total={summary?.total_ddd} />
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Consumption summary</Text>
-              <View style={styles.metricGrid}>
-                <Metric label="Total DDD" value={summary?.total_ddd ?? 0} colors={colors} styles={styles} />
-                <Metric label="Episodes" value={summary?.episodes ?? 0} colors={colors} styles={styles} />
-                <Metric label="Therapy days" value={summary?.total_days_of_therapy ?? 0} colors={colors} styles={styles} />
-                <Metric label="Dose estimated" value={`${summary?.estimated_pct ?? 0}%`} colors={colors} styles={styles} />
-              </View>
-              <Text style={[styles.note, { color: colors.subtext }]}>
-                {summary?.estimated_episodes ?? 0} episode(s) used one DDD per day because no dose was recorded.
-                {" "}Denominator coverage: {summary?.denominator_coverage_pct ?? 0}%.
-              </Text>
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>DDD per 100 patient-days (monthly)</Text>
-              <MonthlyBars rows={summary?.by_month} colors={colors} styles={styles} />
-            </View>
-
-            <View style={styles.card}>
-              <Text style={styles.cardTitle}>Top antibiotics by DDD</Text>
-              {drugRows.length ? (
-                drugRows.map((drug: any) => (
-                  <View key={drug.antibiotic_id} style={styles.drugRow}>
-                    <View style={{ flex: 1 }}>
-                      <Text style={[styles.drugName, { color: colors.text }]}>{drug.name}</Text>
-                      <Text style={[styles.drugMeta, { color: colors.subtext }]}>
-                        {drug.aware_category} · {drug.atc_code || "no ATC"}
-                      </Text>
-                    </View>
-                    <Text style={[styles.drugValue, { color: colors.text }]}>
-                      {drug.ddd} DDD · {drug.pct}%
-                    </Text>
-                  </View>
-                ))
-              ) : (
-                <EmptyState colors={colors} icon="flask-outline" title="No consumption data" subtitle="Record antibiotic use to see DDD totals and AWaRe breakdown." />
-              )}
-            </View>
-
-            {canRecord && (
-              <>
-                <TouchableOpacity style={styles.actionBtn} onPress={() => setShowForm(!showForm)}>
-                  <Text style={[styles.actionText, { color: colors.onPrimary }]}>
-                    {showForm ? "Hide" : "+ Record antibiotic use"}
-                  </Text>
-                </TouchableOpacity>
-                {showForm && (
-                  <View style={styles.card}>
-                    <Text style={styles.sectionTitle}>Antibiotic</Text>
-                    <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipRow} contentContainerStyle={{ gap: 8 }}>
-                      {(antibiotics || []).map((a: any) => (
-                        <TouchableOpacity
-                          key={a.id}
-                          style={[styles.chip, drugId === a.id && styles.chipActive]}
-                          onPress={() => setDrugId(a.id)}
-                        >
-                          <Text style={[styles.chipText, drugId === a.id && styles.chipTextActive]}>{a.generic_name}</Text>
-                        </TouchableOpacity>
-                      ))}
-                    </ScrollView>
-
-                    <Text style={styles.sectionTitle}>Ward / unit</Text>
-                    <TextInput style={styles.input} value={unit} onChangeText={setUnit} placeholder="e.g. ICU, Medical ward" placeholderTextColor={colors.subtext} />
-
-                    <Text style={styles.sectionTitle}>Start date (YYYY-MM-DD)</Text>
-                    <TextInput style={styles.input} value={startDate} onChangeText={setStartDate} placeholder="2026-05-02" placeholderTextColor={colors.subtext} />
-
-                    <Text style={styles.sectionTitle}>Duration (days)</Text>
-                    <TextInput style={styles.input} value={duration} onChangeText={setDuration} keyboardType="numeric" placeholderTextColor={colors.subtext} />
-
-                    <Text style={styles.sectionTitle}>Daily dose in mg (optional)</Text>
-                    <TextInput style={styles.input} value={dose} onChangeText={setDose} keyboardType="numeric" placeholder="Leave blank to estimate 1 DDD/day" placeholderTextColor={colors.subtext} />
-
-                    <TouchableOpacity
-                      style={[styles.submitBtn, saving && styles.submitDisabled]}
-                      onPress={submitUse}
-                      disabled={saving}
-                    >
-                      {saving ? (
-                        <ActivityIndicator color={colors.onPrimary} />
-                      ) : (
-                        <Text style={[styles.actionText, { color: colors.onPrimary }]}>Save episode</Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                )}
-
-                <TouchableOpacity style={[styles.actionBtn, { backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border }]} onPress={() => setShowActivity(!showActivity)}>
-                  <Text style={[styles.actionText, { color: colors.primary }]}>
-                    {showActivity ? "Hide" : "+ Record monthly patient-days"}
-                  </Text>
-                </TouchableOpacity>
-                {showActivity && (
-                  <View style={styles.card}>
-                    <Text style={styles.sectionTitle}>Month (YYYY-MM)</Text>
-                    <TextInput style={styles.input} value={period} onChangeText={setPeriod} placeholder="2026-05" placeholderTextColor={colors.subtext} />
-                    <Text style={styles.sectionTitle}>Patient-days</Text>
-                    <TextInput style={styles.input} value={patientDays} onChangeText={setPatientDays} keyboardType="numeric" placeholderTextColor={colors.subtext} />
-                    <TouchableOpacity
-                      style={[styles.submitBtn, savingActivity && styles.submitDisabled]}
-                      onPress={submitActivity}
-                      disabled={savingActivity}
-                    >
-                      {savingActivity ? (
-                        <ActivityIndicator color={colors.onPrimary} />
-                      ) : (
-                        <Text style={[styles.actionText, { color: colors.onPrimary }]}>Save denominator</Text>
-                      )}
-                    </TouchableOpacity>
-                  </View>
-                )}
-              </>
-            )}
-
-            <View style={styles.card}>
-              <Text style={[styles.note, { color: colors.subtext }]}>
-                {summary?.method}. {summary?.ddd_source}. DDD is a WHO technical unit, not a prescribed dose —
-                use clinical judgement for individual patients.
-              </Text>
-              <TouchableOpacity onPress={() => router.push("/(tabs)/resistance")}>
-                <Text style={[styles.link, { color: colors.primary }]}>View resistance dashboard →</Text>
-              </TouchableOpacity>
-            </View>
-          </>
-        )}
+      <View style={{ gap: 10, marginBottom: 20 }}>
+        <Chips options={PERIODS} value={period} onChange={setPeriod} getLabel={(p) => PERIOD_LABEL[p]} />
+        <HospitalPicker value={hospital} onChange={setHospital} />
       </View>
 
+      {summary.isLoading ? <LoadingState label="Calculating consumption…" /> : summary.isError || !s ? (
+        <ErrorState onRetry={() => summary.refetch()} />
+      ) : empty ? (
+        <Card>
+          <EmptyState icon="bar-chart-outline" title="No antibiotic use in this period"
+            message="Courses started on patient records appear here automatically. You can also record pharmacy or ward-stock data."
+            action={canRecord ? <Button size="sm" label="Record use" icon="add" onPress={() => setForm("use")} /> : undefined} />
+        </Card>
+      ) : (
+        <>
+          <Grid columns={4} phoneColumns={2}>
+            <StatTile label="Access share" value={`${access?.pct ?? 0}%`} icon="leaf-outline"
+              tone={(access?.pct ?? 0) >= (access?.target ?? 60) ? "success" : "warning"}
+              hint={`WHO target ≥ ${access?.target ?? 60}%`} />
+            <StatTile label="DDD / 100 patient-days" value={avgRate !== null ? avgRate.toFixed(1) : "—"} icon="speedometer-outline"
+              tone="primary" hint={avgRate !== null ? `Monthly average, ${withRate.length} month${withRate.length > 1 ? "s" : ""}` : "Add monthly patient-days"} />
+            <StatTile label="Total DDD" value={s.total_ddd.toLocaleString()} icon="medical-outline" tone="info"
+              hint={`${s.total_days_of_therapy.toLocaleString()} days of therapy · ${s.episodes} episodes`} />
+            <StatTile label="Reserve use" value={`${reserve?.ddd ?? 0} DDD`} icon="warning-outline"
+              tone={(reserve?.ddd ?? 0) > 0 ? "danger" : "success"} hint={`${reserve?.pct ?? 0}% of all use`} />
+          </Grid>
+
+          {insights.length ? (
+            <View style={{ gap: 8, marginTop: 8, marginBottom: 20 }}>
+              {insights.map((i) => <Callout key={i.title} tone={i.tone} title={i.title}>{i.text}</Callout>)}
+            </View>
+          ) : null}
+
+          <View style={styles.cols}>
+            <View style={styles.col}>
+              <Section title="AWaRe balance">
+                <Card>
+                  <View style={[styles.track, { backgroundColor: colors.surfaceAlt }]}>
+                    {(s.aware ?? []).filter((r: any) => r.ddd > 0).map((r: any) => (
+                      <View key={r.cat} style={{ width: `${r.pct}%`, backgroundColor: awareColor(r.cat, colors) }} />
+                    ))}
+                    <View style={[styles.target, { left: `${access?.target ?? 60}%`, borderColor: colors.text }]} />
+                  </View>
+                  <Text style={[styles.small, { color: colors.subtext, marginTop: 6 }]}>Marker: WHO target of {access?.target ?? 60}% Access</Text>
+                  <View style={{ marginTop: 12, gap: 8 }}>
+                    {(s.aware ?? []).map((r: any) => (
+                      <View key={r.cat} style={styles.legendRow}>
+                        <View style={[styles.dot, { backgroundColor: awareColor(r.cat, colors) }]} />
+                        <Text style={[styles.legendName, { color: colors.text }]}>{r.cat}</Text>
+                        <Text style={[styles.small, { color: colors.subtext }]}>{r.ddd} DDD</Text>
+                        <Text style={[styles.pct, { color: colors.text }]}>{r.pct}%</Text>
+                      </View>
+                    ))}
+                  </View>
+                </Card>
+              </Section>
+
+              <Section title="By ward / unit">
+                <Card padded={false}>
+                  {(s.by_unit ?? []).slice(0, 8).map((u: any) => (
+                    <View key={u.unit} style={[styles.row, { borderBottomColor: colors.border }]}>
+                      <View style={{ flex: 1 }}>
+                        <Text style={[styles.rowTitle, { color: colors.text }]}>{u.unit}</Text>
+                        <View style={[styles.miniTrack, { backgroundColor: colors.surfaceAlt }]}>
+                          <View style={{ width: `${u.access_pct}%`, backgroundColor: colors.access }} />
+                          <View style={{ width: `${u.watch_pct}%`, backgroundColor: colors.watch }} />
+                          <View style={{ width: `${u.reserve_pct}%`, backgroundColor: colors.reserve }} />
+                        </View>
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={[styles.rowValue, { color: colors.text }]}>{u.ddd} DDD</Text>
+                        <Text style={[styles.small, { color: u.access_pct < 60 ? colors.warning : colors.subtext }]}>{u.access_pct}% Access</Text>
+                      </View>
+                    </View>
+                  ))}
+                </Card>
+              </Section>
+            </View>
+
+            <View style={styles.col}>
+              <Section title="DDD per 100 patient-days, by month">
+                <Card>
+                  {months.length ? months.map((m: any) => (
+                    <View key={m.month} style={styles.monthRow}>
+                      <Text style={[styles.monthLabel, { color: colors.subtext }]}>{monthLabel(m.month)}</Text>
+                      {m.ddd_per_100_patient_days !== null ? (
+                        <>
+                          <View style={[styles.barTrack, { backgroundColor: colors.surfaceAlt }]}>
+                            <View style={{ width: `${(m.ddd_per_100_patient_days / maxRate) * 100}%`, height: "100%", borderRadius: 5, backgroundColor: colors.primary }} />
+                          </View>
+                          <Text style={[styles.barValue, { color: colors.text }]}>{m.ddd_per_100_patient_days}</Text>
+                        </>
+                      ) : (
+                        <Text style={[styles.small, { color: colors.subtext, flex: 1 }]}>
+                          {m.ddd} DDD · {m.month === thisMonth ? "month in progress" : "no patient-days"}
+                        </Text>
+                      )}
+                    </View>
+                  )) : <Text style={{ color: colors.subtext }}>No data.</Text>}
+                  <Text style={[styles.small, { color: colors.subtext, marginTop: 8 }]}>
+                    Only facilities that reported patient-days for a month are included in that month's rate.
+                  </Text>
+                </Card>
+              </Section>
+
+              <Section title="Top antibiotics">
+                <Card padded={false}>
+                  {(showAllDrugs ? drugs : drugs.slice(0, 6)).map((d: any) => (
+                    <View key={d.antibiotic_id} style={[styles.row, { borderBottomColor: colors.border }]}>
+                      <View style={{ flex: 1, gap: 4 }}>
+                        <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                          <Text style={[styles.rowTitle, { color: colors.text }]}>{d.name}</Text>
+                          <AwareBadge category={d.aware_category} />
+                        </View>
+                        <View style={[styles.miniTrack, { backgroundColor: colors.surfaceAlt }]}>
+                          <View style={{ width: `${(d.ddd / maxDrug) * 100}%`, backgroundColor: awareColor(d.aware_category, colors) }} />
+                        </View>
+                      </View>
+                      <View style={{ alignItems: "flex-end" }}>
+                        <Text style={[styles.rowValue, { color: colors.text }]}>{d.ddd} DDD</Text>
+                        <Text style={[styles.small, { color: colors.subtext }]}>{d.pct}% · {d.days_of_therapy} DOT</Text>
+                      </View>
+                    </View>
+                  ))}
+                  {drugs.length > 6 ? (
+                    <View style={{ padding: 10 }}>
+                      <Button size="sm" variant="ghost" label={showAllDrugs ? "Show fewer" : `Show all ${drugs.length}`} onPress={() => setShowAllDrugs(!showAllDrugs)} />
+                    </View>
+                  ) : null}
+                </Card>
+              </Section>
+
+              <Section title="Where the data comes from">
+                <Card>
+                  <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+                    <Badge tone="primary" label={`Patient records: ${s.sources?.course?.episodes ?? 0} course${(s.sources?.course?.episodes ?? 0) === 1 ? "" : "s"}`} icon="people-outline" />
+                    <Badge tone="neutral" label={`Recorded directly: ${s.sources?.recorded?.episodes ?? 0}`} icon="create-outline" />
+                    <Badge tone={s.estimated_pct >= 30 ? "warning" : "neutral"} label={`Dose estimated: ${s.estimated_pct}%`} />
+                  </View>
+                  <Text style={[styles.small, { color: colors.subtext, marginTop: 10 }]}>
+                    {s.method}. {s.ddd_source}. Courses that cross a month boundary are split by day. DDD is a WHO
+                    measurement unit, not a recommended dose.
+                  </Text>
+                </Card>
+              </Section>
+            </View>
+          </View>
+        </>
+      )}
+
+      {canRecord ? (
+        <View style={styles.cols}>
+          <View style={styles.col}>
+            <Section title="Recently recorded" action={<Button size="sm" variant="ghost" label="Record use" icon="add" onPress={() => setForm("use")} />}>
+              <Card padded={false}>
+                {(uses.data ?? []).length ? (uses.data ?? []).slice(0, 8).map((u: any) => (
+                  <View key={u.id} style={[styles.row, { borderBottomColor: colors.border }]}>
+                    <View style={{ flex: 1 }}>
+                      <View style={{ flexDirection: "row", alignItems: "center", gap: 6 }}>
+                        <Text style={[styles.rowTitle, { color: colors.text }]}>{u.antibiotic_name}</Text>
+                        <AwareBadge category={u.aware_category} />
+                      </View>
+                      <Text style={[styles.small, { color: colors.subtext }]}>
+                        {formatUgandaDate(u.start_date)} · {u.duration_days} d{u.route ? ` · ${u.route}` : ""}{u.unit ? ` · ${u.unit}` : ""} · {u.ddd} DDD{u.estimated_ddd ? " (est.)" : ""} · {u.entered_by}
+                      </Text>
+                    </View>
+                    {u.can_delete ? <Button size="sm" variant="ghost" label="Delete" onPress={() => remove(u)} /> : null}
+                  </View>
+                )) : <EmptyState icon="create-outline" title="Nothing recorded directly" message="Courses on patient records are already counted." />}
+              </Card>
+            </Section>
+          </View>
+          <View style={styles.col}>
+            <Section title="Patient-days" action={<Button size="sm" variant="ghost" label="Add month" icon="add" onPress={() => setForm("days")} />}>
+              <Card padded={false}>
+                {ownActivity.length ? ownActivity.slice(0, 12).map((a: any) => (
+                  <View key={a.id} style={[styles.row, { borderBottomColor: colors.border }]}>
+                    <Text style={[styles.rowTitle, { color: colors.text, flex: 1 }]}>{monthLabel(a.period)}</Text>
+                    <Text style={[styles.small, { color: colors.subtext }]}>{role === "admin" ? `${a.hospital} · ` : ""}</Text>
+                    <Text style={[styles.rowValue, { color: colors.text }]}>{a.patient_days.toLocaleString()}</Text>
+                  </View>
+                )) : <EmptyState icon="calendar-outline" title="No patient-days yet" message="Add the monthly total from the ward census to get rates per 100 patient-days." />}
+              </Card>
+            </Section>
+          </View>
+        </View>
+      ) : null}
+
+      <Text style={[styles.small, { color: colors.primary, marginTop: 8 }]} onPress={() => router.push("/resistance")}>
+        Compare with resistance →
+      </Text>
     </Screen>
   );
 }
 
-function makeStyles(c: Palette) {
-  return StyleSheet.create({
-    container: { flex: 1, backgroundColor: c.background },
-    header: { backgroundColor: c.surface, paddingBottom: 16, borderBottomWidth: 1, borderBottomColor: c.border },
-    headerInner: { paddingHorizontal: 20, width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" },
-    title: { fontSize: 22, fontWeight: "800", color: c.text },
-    subtitle: { color: c.subtext, marginTop: 4, fontSize: 13 },
-    chipRow: { flexGrow: 0, maxHeight: 60 },
-    chip: { paddingHorizontal: 14, paddingVertical: 8, borderRadius: 16, backgroundColor: c.surface, borderWidth: 1, borderColor: c.border },
-    chipActive: { backgroundColor: c.primary, borderColor: c.primary },
-    chipText: { fontSize: 12, color: c.text },
-    chipTextActive: { color: c.onPrimary, fontWeight: "700" },
-    column: { width: "100%", maxWidth: CONTENT_MAX_WIDTH, alignSelf: "center" },
-    card: { backgroundColor: c.surface, margin: 16, marginBottom: 0, marginTop: 16, padding: 16, borderRadius: 16, borderWidth: 1, borderColor: c.border },
-    cardTitle: { fontSize: 12, fontWeight: "700", color: c.subtext, letterSpacing: 0.5, marginBottom: 12, textTransform: "uppercase" },
-    sectionTitle: { fontSize: 12, fontWeight: "700", color: c.text, marginTop: 12, marginBottom: 6 },
-    metricGrid: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-    metric: { minWidth: 90, flex: 1, borderRadius: 10, padding: 12, alignItems: "center" },
-    metricValue: { fontSize: 18, fontWeight: "800" },
-    metricLabel: { fontSize: 10, marginTop: 2 },
-    awareTrack: { flexDirection: "row", height: 16, borderRadius: 8, overflow: "hidden" },
-    awareLegend: { flexDirection: "row", flexWrap: "wrap", gap: 12, marginTop: 10 },
-    legendItem: { flexDirection: "row", alignItems: "center" },
-    legendDot: { width: 10, height: 10, borderRadius: 5, marginRight: 6 },
-    legendText: { fontSize: 11 },
-    target: { fontSize: 11, fontWeight: "700", marginTop: 10 },
-    monthRow: { flexDirection: "row", alignItems: "center", marginBottom: 10 },
-    monthLabel: { width: 52, fontSize: 11 },
-    barTrack: { flex: 1, height: 12, borderRadius: 6, overflow: "hidden", marginRight: 8 },
-    barFill: { height: 12, borderRadius: 6 },
-    barValue: { width: 44, fontSize: 11, fontWeight: "700", textAlign: "right" },
-    drugRow: { flexDirection: "row", alignItems: "center", paddingVertical: 8, borderBottomWidth: 1, borderBottomColor: c.border },
-    drugName: { fontSize: 13, fontWeight: "700" },
-    drugMeta: { fontSize: 10, marginTop: 2 },
-    drugValue: { fontSize: 11, fontWeight: "800" },
-    input: { backgroundColor: c.background, borderWidth: 1, borderColor: c.border, borderRadius: 10, paddingHorizontal: 14, paddingVertical: 12, color: c.text, minHeight: 46 },
-    actionBtn: { backgroundColor: c.primary, margin: 16, marginBottom: 0, paddingVertical: 14, borderRadius: 12, alignItems: "center" },
-    actionText: { fontSize: 13, fontWeight: "700" },
-    submitBtn: { backgroundColor: c.primary, marginTop: 16, paddingVertical: 14, borderRadius: 12, alignItems: "center" },
-    submitDisabled: { opacity: 0.6 },
-    note: { fontSize: 10, lineHeight: 15 },
-    link: { fontSize: 12, fontWeight: "700", marginTop: 12 },
-    empty: { fontSize: 12, color: c.subtext, lineHeight: 17 },
-  });
-}
+const styles = StyleSheet.create({
+  cols: { flexDirection: "row", flexWrap: "wrap", gap: 24 },
+  col: { flexGrow: 1, flexBasis: 300, flexShrink: 1, minWidth: 0 },
+  track: { flexDirection: "row", height: 18, borderRadius: 9, overflow: "hidden", position: "relative" },
+  target: { position: "absolute", top: -2, bottom: -2, borderLeftWidth: 2, borderStyle: "dashed" },
+  legendRow: { flexDirection: "row", alignItems: "center", gap: 8 },
+  dot: { width: 10, height: 10, borderRadius: 5 },
+  legendName: { fontSize: 14, fontWeight: "600", flex: 1 },
+  pct: { fontSize: 14, fontWeight: "700", width: 44, textAlign: "right" },
+  small: { fontSize: 12, lineHeight: 17 },
+  row: { flexDirection: "row", alignItems: "center", gap: 12, paddingHorizontal: 14, paddingVertical: 11, borderBottomWidth: StyleSheet.hairlineWidth },
+  rowTitle: { fontSize: 14, fontWeight: "600" },
+  rowValue: { fontSize: 14, fontWeight: "700" },
+  miniTrack: { flexDirection: "row", height: 6, borderRadius: 3, overflow: "hidden", marginTop: 6, maxWidth: 220 },
+  monthRow: { flexDirection: "row", alignItems: "center", gap: 10, marginBottom: 10 },
+  monthLabel: { width: 72, fontSize: 12 },
+  barTrack: { flex: 1, height: 10, borderRadius: 5, overflow: "hidden" },
+  barValue: { width: 44, fontSize: 12, fontWeight: "700", textAlign: "right" },
+});

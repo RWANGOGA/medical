@@ -9,10 +9,10 @@ Route codes: O = oral, IV = intravenous, IM = intramuscular.
 """
 
 WHO_DDD = {
-    "amoxi": ("J01CA04", 1000.0, "O", "Amoxicillin"),
-    "ampi": ("J01CA01", 2000.0, "IV", "Ampicillin"),
+    "amoxi": ("J01CA04", 1500.0, "O", "Amoxicillin"),
+    "ampi": ("J01CA01", 6000.0, "IV", "Ampicillin"),
     "nitro": ("J01XE01", 200.0, "O", "Nitrofurantoin"),
-    "coamox": ("J01CR02", 1000.0, "O", "Amoxicillin-Clavulanate"),
+    "coamox": ("J01CR02", 1500.0, "O", "Amoxicillin-Clavulanate"),
     "cotrim": ("J01EE01", 1920.0, "O", "Co-trimoxazole"),
     "ceftri": ("J01DD04", 2000.0, "IV", "Ceftriaxone"),
     "merope": ("J01DH02", 3000.0, "IV", "Meropenem"),
@@ -36,7 +36,24 @@ WHO_DDD = {
     "spectinomycin": ("J01XX04", 4000.0, "IM", "Spectinomycin"),
 }
 
-DDD_SOURCE = "WHO ATC/DDD Index (verify against current national formulary)"
+# Agents whose DDD differs by route (WHO ATC/DDD Index, including the 2019
+# alterations to amoxicillin, amoxicillin/BLI, ampicillin and ciprofloxacin).
+# O = oral, P = parenteral (IV/IM). Values in mg.
+ROUTE_DDD_MG = {
+    "amoxi": {"O": 1500.0, "P": 3000.0},
+    "coamox": {"O": 1500.0, "P": 3000.0},
+    "ampi": {"P": 6000.0},
+    "cipro": {"O": 1000.0, "P": 800.0},
+    "clinda": {"O": 1200.0, "P": 1800.0},
+    "merope": {"P": 3000.0},
+    "cefepime": {"P": 4000.0},
+}
+
+# Colistin's DDD is 9 million units (MU), not milligrams: a dose in mg cannot
+# be converted reliably, so colistin courses are counted at one DDD per day.
+NON_MG_DDD = {"colistin"}
+
+DDD_SOURCE = "WHO ATC/DDD Index incl. 2019 alterations (verify against current national formulary)"
 
 # WHO target: at least 60% of human antibiotic use should come from the Access
 # group. This is the headline AWaRe indicator used in GLASS-AMC reporting.

@@ -498,6 +498,7 @@ export const api = {
     return request<any>(`/amc/summary${params ? `?${params}` : ""}`);
   },
   getAmcUse: (limit = 50) => request<any[]>(`/amc/use?limit=${limit}`),
+  deleteAmcUse: (id: number) => request<any>(`/amc/use/${id}`, { method: "DELETE" }),
   getAmcActivity: () => request<any[]>("/amc/activity"),
   recordAmcUse: (payload: any) =>
     request<any>("/amc/use", { method: "POST", body: JSON.stringify(payload) }),
