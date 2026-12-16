@@ -41,7 +41,7 @@ Tel: +256\,704\,346\,800}}
 \maketitle
 
 \begin{abstract}
-Antimicrobial resistance (AMR) was associated with an estimated 4.95 million deaths in 2019, with the heaviest burden in sub-Saharan Africa. Hospitals in Uganda that want to act on it need three things at the bedside and in the laboratory: a reliable record of which organisms are resistant to which drugs, a measure of how much of each antibiotic is being used, and guidance that turns both into a treatment choice. This report describes AMR, a cross-platform application (Android, iOS and web) built with Expo and React Native on the client and FastAPI with PostgreSQL on the server. The system links every laboratory result to a registered patient, applies the WHO GLASS first-isolate rule, computes local antibiograms and the WHO resistance indicators (third-generation-cephalosporin-resistant \textit{E.~coli}, MRSA and carbapenem-resistant Enterobacterales), and measures consumption in WHO defined daily doses (DDD) and days of therapy per 100 patient-days with the AWaRe breakdown. A clinical decision support module combines these data with the Uganda Clinical Guidelines. Long data-entry tasks were redesigned as step-by-step wizards that run inside a constant navigation shell, with searchable drop-down lists replacing free text. The backend is covered by 152 automated tests. The report documents the design, the data model, the calculations, every main screen and the evaluation, and closes with the limitations that remain.
+Antimicrobial resistance (AMR) was associated with an estimated 4.95 million deaths in 2019, with the heaviest burden in sub-Saharan Africa. Hospitals in Uganda that want to act on it need three things at the bedside and in the laboratory: a reliable record of which organisms are resistant to which drugs, a measure of how much of each antibiotic is being used, and guidance that turns both into a treatment choice. This report describes AMR, a cross-platform application (Android, iOS and web) built with Expo and React Native on the client and FastAPI with PostgreSQL on the server. The system links every laboratory result to a registered patient, applies the WHO GLASS first-isolate rule, computes local antibiograms and the WHO resistance indicators (third-generation-cephalosporin-resistant \textit{E.~coli}, MRSA and carbapenem-resistant Enterobacterales), and measures consumption in WHO defined daily doses (DDD) and days of therapy per 100 patient-days with the AWaRe breakdown. A clinical decision support module combines these data with the Uganda Clinical Guidelines. Long data-entry tasks were redesigned as step-by-step wizards that run inside a constant navigation shell, with searchable drop-down lists replacing free text. The backend is covered by 161 automated tests. The report documents the design, the data model, the calculations, every main screen and the evaluation, and closes with the limitations that remain.
 \end{abstract}
 
 \begin{IEEEkeywords}
@@ -250,14 +250,17 @@ The consumption screen (Fig.~\ref{fig:consumption}) reports DDD and DOT per 100 
 \end{figure}
 
 \subsection{Decision support}
-Fig.~\ref{fig:cds} shows the decision support screen for a carbapenemase- and ESBL-producing \textit{K.~pneumoniae} bloodstream infection. With the corrected rules, no beta-lactam is offered. Each excluded agent is listed with its reason, and the safety warning asks for a full susceptibility panel and infectious-diseases advice.
+The prototype showed decision support as one long page: every organism as a row of buttons, four switches, a row of site buttons, three more switches and a free-text box in which the user typed results such as ``Ceftriaxone: R''. A misspelt drug name in that box was silently ignored. We rebuilt it as a four-step wizard (Fig.~\ref{fig:cds}). Step~1 picks a patient from a searchable list, which fills in allergies, pregnancy, kidney function, the site and the latest culture from the record, and then the organism and the site from drop-down lists. Step~2 holds the four patient factors, each with a line saying what it removes; pregnancy is hidden for male patients. Step~3 shows the antibiotics usually tested for the chosen organism, each with S, I and R buttons, plus a list to add any other agent tested; resistance markers are ticked automatically when, for example, ceftriaxone is resistant in \textit{E.~coli}. Step~4 shows the options as cards with the AWaRe group, the adult dose and, when kidney impairment is set, the dose adjustment, followed by the duration, what to monitor, the national guideline that applies to the site (with its UCG section and page) and, folded away, the excluded drugs and the reasoning.
 
-\begin{figure}[!htb]
+While checking the protocols we aligned typhoid with the Uganda guideline (ciprofloxacin first, ceftriaxone for severe or resistant disease and in pregnancy) and added colistin as a Reserve option for \textit{K.~pneumoniae}, which previously left a carbapenemase producer with no option at all. Administrators can now change the order of antibiotics for each organism (Section~\ref{sec:admin}).
+
+\begin{figure*}[!t]
 \centering
-\includegraphics[width=0.78\columnwidth]{c_cds.png}
-\caption{Decision support for a carbapenemase-producing isolate in blood. Every beta-lactam is listed under ``Avoid'' with its reason.}
+\includegraphics[width=0.49\textwidth]{c_cds_culture.png}\hfill
+\includegraphics[width=0.49\textwidth]{c_cds_result.png}
+\caption{Decision support wizard. Left: step 3, S/I/R buttons for the agents tested for the organism, with resistance markers ticked from the results. Right: step 4, the recommendation with duration, monitoring and the national guideline for the site.}
 \label{fig:cds}
-\end{figure}
+\end{figure*}
 
 \subsection{Stewardship report}
 The stewardship report (Fig.~\ref{fig:report}) summarises a chosen period for the hospital antimicrobial stewardship committee. The prototype reported all data ever entered, raised a high-resistance alert from a single isolate, printed the most common S/I/R letter instead of a percentage in its export, and described the formulary (how many antibiotics are Access) rather than actual use. We rebuilt it around one server function that feeds both the screen and the CSV export, so the two cannot disagree. The user picks a period from a drop-down (this month, last 3 months, last year, and so on), and the report splits into five tabs: \emph{Summary} (headline numbers and key findings written as actions), \emph{Resistance} (indicators and the antibiogram for the period, with alerts only when at least 10 first isolates are at least 50\% resistant), \emph{Consumption} (DDD and DOT per 100 patient-days, AWaRe balance and top antibiotics, from the same engine as the consumption dashboard), \emph{Stewardship} (courses started, the share reviewed at 48--72 hours and with a documented indication, reviews overdue now, courses longer than seven days and every Reserve course started) and \emph{Data quality}. Text written by users is neutralised before it enters the CSV so that a spreadsheet cannot execute it as a formula. On the web the report can be printed or downloaded.
@@ -299,14 +302,36 @@ The resistance screen had seven panels on one page. It now shows the three indic
 \end{figure*}
 
 \subsection{Administration}
-Administrators approve or reject pending clinicians after checking the licence number (Fig.~\ref{fig:staff}), and see pending counts on their home screen.
+\label{sec:admin}
+In the prototype the administrator could approve, suspend and delete accounts, but much of the control existed only in the API or not at all. There was no way in the app to change a person's role or facility, the facility name decided which patients staff could see yet was free text, deleting an account or a patient failed whenever linked rows existed, a suspension reason sent by the app was discarded, and none of these actions was recorded. The approve, reject and manage buttons inside list rows were also unusable on the web, because the row around them was a disabled pressable element. We reworked administration into a control centre (Fig.~\ref{fig:admin}):
+\begin{itemize}
+  \item \emph{Staff \& approvals}: tabs with counts for pending, active and suspended staff; each person can be approved, rejected, given another role or facility, suspended with a reason from a list, reactivated or deleted. Only an approved, active account can be made an administrator, and nobody can change their own role.
+  \item \emph{Facilities}: every facility name with its staff, patients, laboratory results and antibiotic entries, and whether patient-days are missing; a misspelt duplicate can be merged into the correct name, which moves all its records and adds up patient-days reported twice for a month.
+  \item \emph{Treatment protocols}: the order of first-choice, alternative and Reserve antibiotics that decision support uses for each organism, so the stewardship team can follow its own antibiogram.
+  \item \emph{Activity log}: every change to patients, results, staff, facilities and protocols, filtered by action, person and period, with paging.
+\end{itemize}
+Deleting a patient now keeps the isolates and antibiotic use for surveillance but removes the link to the person.
 
 \begin{figure*}[!t]
 \centering
-\includegraphics[width=0.76\textwidth]{c_staff.png}
-\caption{Staff management: pending clinical registrations with role, hospital and licence number, ready for approval or rejection.}
-\label{fig:staff}
+\includegraphics[width=0.49\textwidth]{c_admin_home2.png}\hfill
+\includegraphics[width=0.49\textwidth]{c_protocols.png}
+\caption{Administration. Left: the control centre with access requests, data-health warnings, every admin tool and recent activity. Right: editing the decision-support protocol for an organism.}
+\label{fig:admin}
 \end{figure*}
+
+\subsection{Home pages}
+Each role has its own home. The public landing page (Fig.~\ref{fig:home}) opens with a headline, a search box and live counts of first isolates, reporting facilities, organisms and antibiotics, followed by what the system does, the resistance indicators, how data flow from the laboratory to the prescriber, the WHO 2024 priority pathogens and the sources used. Checking that page, we found the priority list still used the 2017 grading for carbapenem-resistant \textit{P.~aeruginosa}, which the 2024 list moved from critical to high, and a typhoid note that contradicted the national guideline; both were corrected. The clinician home now shows laboratory results and the Access share for the last seven days instead of a count capped at six, and recent results open the patient record.
+
+\begin{figure*}[!t]
+\centering
+\includegraphics[width=0.76\textwidth]{c_public_home2.png}
+\caption{Public landing page: headline, search and live counts, then what AMR does.}
+\label{fig:home}
+\end{figure*}
+
+\subsection{Responsiveness}
+The web site and the Android app are the same React Native code, so a phone browser and the app show the same layout. We loaded every route for the public, clinician and administrator roles at 390, 820 and 1440 pixels wide and measured any element extending past the screen edge. Two overflows were found and fixed (the landing-page search button and the staff row buttons on phones), and no script errors occurred on any route. Wizards hide the bottom tab bar so their own footer with Back and Next is always reachable.
 
 \subsection{Phone layout}
 Fig.~\ref{fig:phones} shows the same features on a 390\,px phone screen. The bottom bar holds Home, Patients, Resistance and Consumption, with the remaining features under More. A clinician whose account is not yet approved sees only a status screen.
@@ -323,7 +348,7 @@ Fig.~\ref{fig:phones} shows the same features on a 390\,px phone screen. The bot
 \section{Testing and Evaluation}
 %=====================================================================
 \subsection{Automated tests}
-The backend has 152 tests written with pytest that run against an in-memory SQLite database (Table~\ref{tab:tests}). They check the calculations with hand-worked values (for example that ceftriaxone 2\,g once daily equals 1.00 DDD per day), the security rules (role checks, hospital scoping, pending accounts) and the regressions fixed during this work. The client has 20 Jest tests and passes the TypeScript compiler with no errors.
+The backend has 161 tests written with pytest that run against an in-memory SQLite database (Table~\ref{tab:tests}). They check the calculations with hand-worked values (for example that ceftriaxone 2\,g once daily equals 1.00 DDD per day), the security rules (role checks, hospital scoping, pending accounts) and the regressions fixed during this work. The client has 20 Jest tests and passes the TypeScript compiler with no errors.
 
 \begin{table}[!t]
 \caption{Backend test suite by area}
@@ -335,12 +360,13 @@ The backend has 152 tests written with pytest that run against an in-memory SQLi
 \rowcolor{tablehead}\textbf{Area} & \textbf{Tests} \\ \hline
 Dashboard, indicators, antibiogram, surveillance & 38 \\ \hline
 Antibiotic consumption (DDD, DOT, AWaRe) & 18 \\ \hline
-Decision support & 15 \\ \hline
+Decision support & 18 \\ \hline
 Patients, identity, stratification, search & 34 \\ \hline
-Report, guidelines, publications, search & 11 \\ \hline
+Report, guidelines, publications, search & 12 \\ \hline
+Administration controls & 5 \\ \hline
 Authentication, roles, administration, security & 33 \\ \hline
 Audit and assistant & 3 \\ \hline
-\textbf{Total} & \textbf{152} \\ \hline
+\textbf{Total} & \textbf{161} \\ \hline
 \end{tabular}
 \end{table}
 
@@ -370,6 +396,9 @@ AI guideline endpoint open to anyone, any text & Sign-in, catalogue ids only, ca
 Report covered all time; one isolate could raise an alert & Period filter; alerts need at least 10 isolates \\ \hline
 Publication links accepted \texttt{javascript:} & Only http(s) links accepted \\ \hline
 Delete buttons did nothing on the web & Cross-platform confirmation \\ \hline
+Buttons inside list rows disabled on the web & Rows without an action are no longer pressable \\ \hline
+Deleting an account or patient with linked rows failed & Linked rows handled; surveillance data kept \\ \hline
+Typhoid protocol contradicted UCG 2023 & Ciprofloxacin first, ceftriaxone second \\ \hline
 \end{tabular}
 \end{table}
 

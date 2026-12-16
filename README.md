@@ -52,7 +52,10 @@ installable PWA and as an Android app, and keeps working offline.
 - **Lab results** — organism-specific AST panels (WHO GLASS / CLSI first-tier
   agents, including cefoxitin for MRSA), live CRE / ESBL / MRSA / VRE flags, lab
   accession numbers, automatic infection-origin classification.
-- **Decision support** — first-line, alternative and reserve options from Uganda
+- **Decision support** — a 4-step wizard (patient & organism → patient factors →
+  culture S/I/R buttons → recommendation with AWaRe group, dose, renal adjustment,
+  duration, monitoring and the matching UCG 2023 guideline). Choosing a patient fills
+  everything from the record. First-line, alternative and reserve options from Uganda
   Clinical Guidelines 2023 and WHO AWaRe, filled in from the patient record and
   latest culture. Resistance mechanisms are respected: a carbapenemase producer
   excludes every beta-lactam, and ESBL bloodstream infection is not offered
@@ -77,6 +80,18 @@ installable PWA and as an Android app, and keeps working offline.
 - **Resistance dashboard** — indicators on top, then tabs: antibiogram, empiric checker
   (an agent is "reliable" only at ≥ 90 % susceptible in ≥ 30 isolates), organisms &
   trend, breakdown by age/sex/ward/origin, data quality.
+
+**Administration (control centre)**
+- **Staff & approvals** — tabs with counts; approve/reject; change role and facility;
+  suspend with a reason; reactivate; delete. Only approved, active accounts can be made
+  admin; nobody changes their own role.
+- **Facilities** — every facility name with staff, patients, lab results, antibiotic
+  entries and missing patient-days; rename or merge misspelt duplicates (moves all
+  records, adds up duplicate patient-days).
+- **Treatment protocols** — the first-choice / alternative / Reserve order decision
+  support uses per organism, editable by the stewardship team.
+- **Activity log** — every change (patients, results, staff, facilities, protocols)
+  filtered by action, person and period, with paging.
 
 **Reference**
 - **Guidelines** — Uganda Clinical Guidelines 2023 regimens, each with its section and
@@ -207,7 +222,7 @@ EXPO_PUBLIC_API_URL=http://localhost:8010/api/v1 npx expo start --web
 ## Testing
 
 ```bash
-cd backend && python -m pytest -q          # 152 tests
+cd backend && python -m pytest -q          # 161 tests
 cd mobile  && npx tsc --noEmit && npx jest  # type-check + unit tests
 ```
 

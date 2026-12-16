@@ -302,3 +302,9 @@ def test_lab_result_validation(client, auth_headers):
                      json={**base, "susceptibility": {"Cefoxitin": "r", "Vancomycin": ""}, "collection_date": "2026-01-05"})
     assert ok.status_code == 200
     assert ok.json()["susceptibility"] == {"Cefoxitin": "R"}
+
+
+def test_public_stats_are_counts_only(client):
+    body = client.get("/api/v1/dashboard/public-stats").json()
+    assert set(body) == {"first_isolates", "facilities_reporting", "organisms", "antibiotics", "guidelines"}
+    assert all(isinstance(v, int) for v in body.values())

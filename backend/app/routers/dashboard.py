@@ -82,6 +82,23 @@ def _scoped_labs(session: Session, hospital: Optional[str]) -> list[LabResult]:
     return labs
 
 
+@router.get("/public-stats")
+def public_stats(session: Session = Depends(get_session)):
+    """Headline numbers for the landing page. Counts only, nothing identifying."""
+    from app.data.guidelines import GUIDELINES
+
+    labs = session.exec(select(LabResult)).all()
+    first = first_isolates(labs)
+    facilities = {l.hospital for l in labs if l.hospital}
+    return {
+        "first_isolates": len(first),
+        "facilities_reporting": len(facilities),
+        "organisms": len({l.organism_id for l in first}),
+        "antibiotics": len(session.exec(select(Antibiotic)).all()),
+        "guidelines": len(GUIDELINES),
+    }
+
+
 @router.get("/alerts")
 def get_alerts(hospital: Optional[str] = Query(None), session: Session = Depends(get_session)):
     """Resistance alerts computed from first isolates (aggregate counts only)."""

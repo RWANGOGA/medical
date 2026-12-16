@@ -323,10 +323,12 @@ PROTOCOLS = [
     },
     {
         "organism_id": "styphi",
-        "first_line": ["ceftri", "azithro"],
-        "second_line": ["cipro"],
+        # Uganda Clinical Guidelines 2023, 2.1.9: ciprofloxacin first line;
+        # ceftriaxone for severe or resistant disease and in pregnancy.
+        "first_line": ["cipro"],
+        "second_line": ["ceftri", "azithro"],
         "reserve": ["merope"],
-        "duration": "7-14 days; 14 days for severe or disseminated disease",
+        "duration": "10-14 days (UCG 2023: ciprofloxacin or ceftriaxone for 10-14 days)",
         "monitoring": [
             "Blood cultures until negative",
             "Watch for intestinal perforation",

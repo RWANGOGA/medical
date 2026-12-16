@@ -453,7 +453,24 @@ export const api = {
   getReviewsDue: () => request<ReviewDue[]>("/patients/reviews/due"),
 
   // Feature 4: Audit log
-  getAuditLogs: (limit = 100) => request<any[]>(`/audit/?limit=${limit}`),
+  getAuditLogs: (limit = 100, f: { action?: string; username?: string; beforeId?: number; from?: string; to?: string } = {}) => {
+    const q = new URLSearchParams({ limit: String(limit) });
+    if (f.action) q.set("action", f.action);
+    if (f.username) q.set("username", f.username);
+    if (f.beforeId) q.set("before_id", String(f.beforeId));
+    if (f.from) q.set("from_date", f.from);
+    if (f.to) q.set("to_date", f.to);
+    return request<any[]>(`/audit/?${q.toString()}`);
+  },
+  getAuditFacets: () => request<{ actions: string[]; users: string[] }>("/audit/facets"),
+  updateUser: (id: number, body: { role?: string; hospital?: string }) =>
+    request<any>(`/admin/users/${id}`, { method: "PUT", body: JSON.stringify(body) }),
+  getFacilities: () => request<any[]>("/admin/facilities"),
+  renameFacility: (oldName: string, newName: string) =>
+    request<any>("/admin/facilities/rename", { method: "POST", body: JSON.stringify({ old: oldName, new: newName }) }),
+  getProtocols: () => request<any[]>("/admin/protocols"),
+  updateProtocol: (organismId: string, body: { first_line: string[]; second_line: string[]; reserve: string[]; duration?: string }) =>
+    request<any>(`/admin/protocols/${organismId}`, { method: "PUT", body: JSON.stringify(body) }),
 
   // Feature 5: Report export (public endpoint)
   reportQuery: (p: ReportParams = {}) => {
@@ -519,6 +536,7 @@ export const api = {
   recordAmcActivity: (payload: any) =>
     request<any>("/amc/activity", { method: "POST", body: JSON.stringify(payload) }),
   getGuidelinesPublic: () => request<any[]>("/dashboard/guidelines-public"),
+  getPublicStats: () => request<{ first_isolates: number; facilities_reporting: number; organisms: number; antibiotics: number; guidelines: number }>("/dashboard/public-stats"),
   getGuidelines: () => request<Guideline[]>("/guidelines"),
   getMechanisms: () => request<any>("/dashboard/mechanisms"),
 
@@ -551,10 +569,7 @@ getAntibiogramStats: (hospital?: string) =>
   getAdminDoctors: (page = 1, limit = 20) =>
     request<any>(`/admin/doctors?page=${page}&limit=${limit}`),
   suspendDoctor: (doctorId: number, reason: string) =>
-    request<any>(`/admin/doctors/${doctorId}/suspend`, {
-      method: "PUT",
-      body: JSON.stringify({ reason }),
-    }),
+    request<any>(`/admin/doctors/${doctorId}/suspend?reason=${encodeURIComponent(reason)}`, { method: "PUT" }),
   approveStaff: (userId: number) =>
     request<any>(`/admin/doctors/${userId}/approve`, { method: "PUT" }),
   rejectStaff: (userId: number) =>

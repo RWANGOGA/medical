@@ -11,7 +11,7 @@ import { I18nProvider } from "../context/I18nContext";
 import { ApiError, flushPendingMutations } from "../services/api";
 import { onOfflineSynced, refreshPendingCount, initCacheScope } from "../services/offline";
 import { AppShell } from "../components/shell";
-import { CLINICAL_ROUTES, SIGNED_IN_ROUTES, navRole } from "../constants/navigation";
+import { ADMIN_ROUTES, CLINICAL_ROUTES, SIGNED_IN_ROUTES, navRole } from "../constants/navigation";
 import { OnboardingTour } from "../components/onboarding-tour";
 
 function AppContent() {
@@ -36,7 +36,7 @@ function AppContent() {
       router.replace("/");
       return;
     }
-    if (route === "staff" && role !== "admin") {
+    if (ADMIN_ROUTES.includes(route) && role !== "admin") {
       router.replace("/");
       return;
     }

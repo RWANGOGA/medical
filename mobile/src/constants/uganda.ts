@@ -188,6 +188,7 @@ export interface UgandaPathogen {
   localNote: string;
 }
 
+/** Priority levels follow the WHO Bacterial Priority Pathogens List 2024. */
 export const UGANDA_PRIORITY_PATHOGENS: UgandaPathogen[] = [
   {
     name: "ESBL-producing E. coli & K. pneumoniae",
@@ -209,24 +210,25 @@ export const UGANDA_PRIORITY_PATHOGENS: UgandaPathogen[] = [
   },
   {
     name: "Carbapenem-resistant Pseudomonas aeruginosa",
-    concern: "Critical",
+    // WHO BPPL 2024 moved this from critical (2017) to high priority.
+    concern: "High",
     localNote:
       "Burns, ventilated patients and chronic wounds. Combination therapy guided by the facility antibiogram; avoid blind carbapenem monotherapy.",
   },
   {
-    name: "Multidrug-resistant Salmonella Typhi",
+    name: "Fluoroquinolone-resistant Salmonella Typhi",
     concern: "High",
     localNote:
-      "Culture before treating. Azithromycin or ceftriaxone are preferred where fluoroquinolone resistance is established.",
+      "Culture before treating. UCG 2023 gives ciprofloxacin first line and ceftriaxone for severe or resistant disease; check the local antibiogram for fluoroquinolone resistance.",
   },
   {
-    name: "Neisseria gonorrhoeae",
+    name: "Drug-resistant Neisseria gonorrhoeae",
     concern: "High",
     localNote:
       "Rising ceftriaxone MICs regionally. Follow national STI guidance, treat partners, and culture treatment failures.",
   },
   {
-    name: "Streptococcus pneumoniae",
+    name: "Macrolide-resistant Streptococcus pneumoniae",
     concern: "Medium",
     localNote:
       "Leading cause of pneumonia and meningitis. Penicillin/amoxicillin for susceptible pneumonia; ceftriaxone ± vancomycin for meningitis.",

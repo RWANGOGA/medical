@@ -58,6 +58,10 @@ export const NAV_ITEMS: NavItem[] = [
 
   { key: "staff", label: "Staff & approvals", icon: "id-card-outline", route: "/staff", section: "Administration",
     roles: ["admin"] },
+  { key: "facilities", label: "Facilities", icon: "business-outline", route: "/facilities", section: "Administration",
+    roles: ["admin"] },
+  { key: "protocols", label: "Treatment protocols", icon: "git-branch-outline", route: "/protocols", section: "Administration",
+    roles: ["admin"] },
   { key: "audit", label: "Activity log", icon: "list-outline", route: "/audit", section: "Administration",
     roles: ["clinician", "admin"] },
 ];
@@ -97,7 +101,9 @@ export function isActive(item: NavItem, pathname: string): boolean {
 /** Routes that need a verified clinical account. */
 export const CLINICAL_ROUTES = ["patients", "patient", "add-patient", "add-lab-result", "record-use", "chat", "reports", "audit"];
 /** Routes that need any signed-in account. */
-export const SIGNED_IN_ROUTES = ["cds", "profile", "staff"];
+export const SIGNED_IN_ROUTES = ["cds", "profile", "staff", "facilities", "protocols"];
+/** Routes only administrators may open. */
+export const ADMIN_ROUTES = ["staff", "facilities", "protocols"];
 
 export const ROLE_LABEL: Record<string, string> = {
   doctor: "Doctor",

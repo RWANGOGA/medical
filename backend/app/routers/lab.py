@@ -1,7 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from typing import Dict, Optional
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, Field, field_validator
 from sqlmodel import Session, select, or_
 
@@ -223,7 +223,7 @@ def list_lab_results(
 
 @router.get("/recent-results")
 def get_recent_results(
-    limit: int = 10,
+    limit: int = Query(10, ge=1, le=50),
     session: Session = Depends(get_session),
     current_user: User = Depends(require_clinical_user),
 ):
@@ -235,6 +235,7 @@ def get_recent_results(
     return [
         {
             "id": r.id,
+            "patient_id": r.patient_id,
             "patient_name": r.patient_name,
             "organism_id": r.organism_id,
             "specimen": r.specimen,

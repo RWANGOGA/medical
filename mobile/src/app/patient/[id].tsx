@@ -14,35 +14,6 @@ import { formatUgandaDate, formatUgandaDateTime } from "../../constants/uganda";
 const STATUS_TONE: Record<string, any> = { admitted: "primary", discharged: "success", transferred: "info", died: "neutral" };
 const STATUS_LABEL: Record<string, string> = { admitted: "Admitted", discharged: "Discharged", transferred: "Transferred", died: "Died" };
 
-const THIRD_GEN = ["ceftriaxone", "cefotaxime", "ceftazidime"];
-const CARBAPENEMS = ["meropenem", "imipenem", "ertapenem"];
-
-/** Derive CDS inputs from the latest isolate instead of free-text guesses. */
-function cdsParams(record: PatientRecord) {
-  const p = record.patient;
-  const lab = record.labs[0];
-  const sus = lab?.susceptibility ?? {};
-  const isR = (drugs: string[]) => Object.entries(sus).some(([d, v]) => v === "R" && drugs.includes(d.toLowerCase()));
-  const enterobacterales = ["ecoli", "kpneumo", "ecloacae", "styphi", "shigella"].includes(lab?.organism_id ?? "");
-  const site = (p.infection_site || "").toLowerCase();
-  const siteKey =
-    site.includes("urin") ? "urinary" : site.includes("blood") ? "blood" : site.includes("resp") || site.includes("lung") ? "respiratory"
-      : site.includes("skin") || site.includes("wound") ? "skin" : site.includes("abdom") ? "intra-abdominal"
-        : site.includes("cns") || site.includes("mening") ? "cns" : "";
-  return {
-    prefill_organism: lab?.organism_id ?? "",
-    prefill_allergy: String((p.allergies ?? []).some((a: string) => /penicillin|beta|amoxi|ampi/i.test(a))),
-    prefill_pregnant: String((p.pregnancy_status || "").toLowerCase() === "pregnant"),
-    prefill_renal: String(!/normal/i.test(p.renal_function || "Normal")),
-    prefill_site: siteKey,
-    prefill_esbl: String(enterobacterales && isR(THIRD_GEN)),
-    prefill_carbapenemase: String(enterobacterales && isR(CARBAPENEMS)),
-    prefill_mrsa: String(lab?.organism_id === "saureus" && isR(["oxacillin", "cefoxitin", "cloxacillin", "methicillin"])),
-    prefill_susceptibility: Object.entries(sus).map(([d, v]) => `${d}: ${v}`).join(", "),
-    prefill_patient: String(p.id),
-  };
-}
-
 export default function PatientRecordScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
   const router = useRouter();
@@ -82,7 +53,7 @@ export default function PatientRecordScreen() {
         subtitle={[`${p.age} y`, p.sex, p.hospital_number || null, p.weight_kg ? `${p.weight_kg} kg` : null, p.ward || null, p.hospital].filter(Boolean).join(" · ")}
         actions={
           <>
-            <Button label="Decision support" icon="medkit-outline" onPress={() => router.push({ pathname: "/cds", params: cdsParams(q.data) } as any)} />
+            <Button label="Decision support" icon="medkit-outline" onPress={() => router.push(`/cds?patient=${q.data.patient.id}` as any)} />
             <Button label="Edit" icon="create-outline" variant="secondary" onPress={() => router.push(`/add-patient?editId=${p.id}`)} />
           </>
         }

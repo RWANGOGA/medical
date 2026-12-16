@@ -196,3 +196,27 @@ def test_esbl_bacteraemia_prefers_carbapenem_over_pip_tazo(client, auth_headers)
     offered = " ".join(body["first_line"] + body["second_line"]).lower()
     assert "piperacillin" not in offered and "ceftriaxone" not in offered
     assert "meropenem" in " ".join(body["first_line"] + body["second_line"] + body["reserve"]).lower()
+
+
+def test_typhoid_follows_ucg_and_links_guideline(client, auth_headers):
+    body = client.post("/api/v1/cds/recommend", headers=auth_headers, json={"organism_id": "styphi"}).json()
+    assert body["first_line"][0].startswith("Ciprofloxacin")
+    assert body["guideline"]["id"] == "ucg-typhoid"
+    assert body["organism"]
+    for name in body["first_line"] + body["second_line"]:
+        base = name.split(" (")[0]
+        assert base in body["details"] and body["details"][base]["aware"]
+
+
+def test_site_links_national_guideline(client, auth_headers):
+    body = client.post("/api/v1/cds/recommend", headers=auth_headers,
+                       json={"organism_id": "ecoli", "infection_site": "Blood"}).json()
+    assert body["guideline"]["id"] == "ucg-septicaemia"
+
+
+def test_cre_klebsiella_still_has_a_reserve_option(client, auth_headers):
+    body = client.post("/api/v1/cds/recommend", headers=auth_headers, json={
+        "organism_id": "kpneumo", "carbapenemase": True, "esbl": True, "infection_site": "blood",
+    }).json()
+    offered = " ".join(body["first_line"] + body["second_line"] + body["reserve"])
+    assert "Colistin" in offered

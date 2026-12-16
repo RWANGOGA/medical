@@ -147,7 +147,9 @@ def seed_database(session: Session):
             organism_id="kpneumo",
             first_line=["ceftri"],
             second_line=["pipetazo"],
-            reserve=["merope"],
+            # Colistin (WHO AWaRe Reserve) so a carbapenem-resistant isolate
+            # still has a last-line option to discuss with microbiology.
+            reserve=["merope", "colistin"],
             duration="10-14 days, longer if bacteremic",
             monitoring=["Renal function", "Repeat cultures at 48-72h if unwell"]
         ),
@@ -175,6 +177,20 @@ def seed_database(session: Session):
     for p in protocols:
         if p.organism_id not in existing_protocol_organisms:
             session.add(p)
+
+    # One-off upgrade: the old typhoid protocol put ceftriaxone/azithromycin
+    # first, contrary to UCG 2023 (ciprofloxacin first line). Only rows still
+    # holding the old default are changed, so a local edit is never overwritten.
+    kleb = session.exec(select(TreatmentProtocol).where(TreatmentProtocol.organism_id == "kpneumo")).first()
+    if kleb and list(kleb.reserve) == ["merope"]:
+        kleb.reserve = ["merope", "colistin"]
+        session.add(kleb)
+
+    typhoid = session.exec(select(TreatmentProtocol).where(TreatmentProtocol.organism_id == "styphi")).first()
+    if typhoid and list(typhoid.first_line) == ["ceftri", "azithro"]:
+        new = next(item for item in GLOBAL_PROTOCOLS if item["organism_id"] == "styphi")
+        typhoid.first_line, typhoid.second_line, typhoid.duration = new["first_line"], new["second_line"], new["duration"]
+        session.add(typhoid)
 
     # --- PATIENTS (Historical data for real dashboard aggregation) ---
     patients = [

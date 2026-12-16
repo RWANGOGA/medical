@@ -5,7 +5,7 @@ from pydantic import BaseModel, Field
 from sqlmodel import Session, select
 
 from app.db import get_session
-from app.models import Antibiotic, TreatmentProtocol, User
+from app.models import Antibiotic, Organism, TreatmentProtocol, User
 from app.services.auth import get_current_user
 
 router = APIRouter(prefix="/cds", tags=["Clinical Decision Support"])
@@ -83,7 +83,7 @@ class CDSRequest(BaseModel):
     severe: bool = False
     infection_site: str = ""
     # Drug name (generic name or id) -> "S", "I" or "R".
-    culture_susceptibility: dict[str, str] = Field(default_factory=dict)
+    culture_susceptibility: dict[str, str] = Field(default_factory=dict, max_length=60)
     # Explicit resistance flags for organisms where the lab reports a
     # phenotype rather than a full panel.
     esbl: bool = False
@@ -101,6 +101,16 @@ class CDSResponse(BaseModel):
     reasoning: list[str]
     culture_directed: bool = False
     warnings: list[str] = Field(default_factory=list)
+    # Per-drug details for the options shown (AWaRe group and adult dosing).
+    details: dict[str, dict] = Field(default_factory=dict)
+    # The national empirical guideline that applies to this site / organism.
+    guideline: Optional[dict] = None
+    organism: str = ""
+    basis: str = (
+        "Organism-directed options ranked by WHO AWaRe and adjusted for the culture, "
+        "resistance markers, site and patient factors. For empirical treatment before "
+        "a culture, use the Uganda Clinical Guidelines regimen."
+    )
 
 
 def _normalise_site(site: str) -> str:
@@ -153,6 +163,26 @@ def _site_allows(drug_id: str, site: str, severe: bool) -> tuple[bool, str]:
             "parenteral agent with tissue penetration"
         )
     return True, ""
+
+
+# Which UCG 2023 guideline to show next to the recommendation.
+GUIDELINE_FOR_ORGANISM = {"styphi": "ucg-typhoid"}
+GUIDELINE_FOR_SITE = {
+    "urinary": "ucg-cystitis",
+    "pyelonephritis": "ucg-pyelonephritis",
+    "blood": "ucg-septicaemia",
+    "respiratory": "ucg-pneumonia-adult",
+}
+
+
+def _guideline_for(organism_id: str, site: str) -> Optional[dict]:
+    from app.data.guidelines import GUIDELINES
+
+    gid = GUIDELINE_FOR_ORGANISM.get(organism_id) or GUIDELINE_FOR_SITE.get(site)
+    for g in GUIDELINES:
+        if g["id"] == gid:
+            return {k: g[k] for k in ("id", "title", "source", "section", "pages", "summary")}
+    return None
 
 
 @router.post("/recommend", response_model=CDSResponse)
@@ -390,7 +420,22 @@ def recommend(
             "uncomplicated cystitis; longer for pyelonephritis)."
         )
 
+    shown = {d.id: d for d in first_drugs + second_drugs + reserve_drugs}
+    details = {
+        d.generic_name: {
+            "aware": d.aware_category,
+            "dosing_adult": d.dosing_adult or "",
+            "renal": (d.renal_adjustment or "") if payload.renal_impairment else "",
+            "susceptibility": susceptibility.get(d.id, ""),
+        }
+        for d in shown.values()
+    }
+    organism = session.get(Organism, payload.organism_id)
+
     return CDSResponse(
+        details=details,
+        guideline=_guideline_for(payload.organism_id, site),
+        organism=organism.name if organism else payload.organism_id,
         first_line=first_line,
         second_line=second_line,
         reserve=reserve,

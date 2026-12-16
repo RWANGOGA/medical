@@ -1,480 +1,342 @@
-
-import { useEffect, useMemo, useState } from "react";
-import {
-  View,
-  Text,
-  StyleSheet,
-  ScrollView,
-  TouchableOpacity,
-  Switch,
-  TextInput,
-  ActivityIndicator,
-  Alert,
-} from "react-native";
-import { useRouter } from "expo-router";
-import { useQuery, useMutation } from "@tanstack/react-query";
-import { useLocalSearchParams } from "expo-router";
-import { Screen } from "../../components/screen";
-import { Callout, PageHeader } from "../../components/ui"; // Read pre-filled patient data
+/**
+ * Decision support as a four-step flow: patient & organism → patient factors
+ * → culture → recommendation. Every choice is a drop-down, a switch or an
+ * S/I/R button, so nothing has to be typed and a typo cannot change therapy.
+ */
+import React, { useEffect, useMemo, useState } from "react";
+import { Pressable, Switch, Text, View } from "react-native";
+import { useLocalSearchParams, useRouter } from "expo-router";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Ionicons } from "@expo/vector-icons";
 import { api } from "../../services/api";
-import { Palette } from "../../constants/branding";
-import { useTheme } from "../../context/ThemeContext";
 import { useAuth } from "../../context/AuthContext";
+import { useTheme } from "../../context/ThemeContext";
+import { navRole } from "../../constants/navigation";
+import { WizardFrame } from "../../components/wizard";
+import { Select } from "../../components/select";
+import { AwareBadge, Badge, Button, Callout, Card, EmptyState, Field, LoadingState } from "../../components/ui";
+import { EXTRA_AST_AGENTS, panelFor, phenotypeFlags } from "../../constants/ast-panels";
+import { CdsInputs, inputsFromRecord } from "../../features/cds/prefill";
 
-const SITES = [
-  { label: "Not specified", value: "" },
-  { label: "Urinary", value: "urinary" },
-  { label: "Blood", value: "blood" },
-  { label: "Respiratory", value: "respiratory" },
-  { label: "Skin / soft tissue", value: "skin" },
-  { label: "Intra-abdominal", value: "intra-abdominal" },
-  { label: "CNS", value: "cns" },
+const STEPS = [
+  { key: "who", title: "Patient & organism", hint: "Pick a patient to fill everything in from their record, or choose the organism directly." },
+  { key: "factors", title: "Patient factors", hint: "These remove drugs the patient cannot safely take." },
+  { key: "culture", title: "Culture result", hint: "Enter what the lab reported. Results override the empirical order." },
+  { key: "result", title: "Recommendation" },
 ];
 
-/**
- * Accepts entries such as "Ceftriaxone: R, Nitrofurantoin=S" or one per line.
- * Unknown text is ignored by the API, so a typo cannot silently change therapy.
- */
-function parseSusceptibility(text: string): Record<string, string> {
-  const result: Record<string, string> = {};
-  for (const part of text.split(/[,;\n]+/)) {
-    const match = part.trim().match(/^(.+?)\s*[:=]?\s*([SIR])$/i);
-    if (match) result[match[1].trim()] = match[2].toUpperCase();
-  }
-  return result;
-}
+const SITES = [
+  { value: "", label: "Not specified", description: "Urine-only drugs will be flagged" },
+  { value: "urinary", label: "Urinary tract (cystitis)" },
+  { value: "pyelonephritis", label: "Kidney (pyelonephritis)" },
+  { value: "blood", label: "Bloodstream / sepsis" },
+  { value: "respiratory", label: "Respiratory / pneumonia" },
+  { value: "skin", label: "Skin and soft tissue" },
+  { value: "intra-abdominal", label: "Intra-abdominal" },
+  { value: "cns", label: "Central nervous system" },
+];
+
+const EMPTY: CdsInputs = {
+  organism: "", site: "", allergy: false, pregnant: false, renal: false, severe: false,
+  esbl: false, carbapenemase: false, mrsa: false, results: {}, specimen: "",
+};
 
 export default function CDSScreen() {
   const router = useRouter();
   const { colors } = useTheme();
-  const { isAuthenticated, isLoading: authLoading } = useAuth();
-  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const { user, isAuthenticated, isLoading: authLoading } = useAuth();
+  const params = useLocalSearchParams<{ patient?: string; organism?: string; prefill_organism?: string; prefill_patient?: string }>();
+  const canSeePatients = ["clinician", "lab", "admin"].includes(navRole(user));
 
-  // Redirect to login if not authenticated
+  const [step, setStep] = useState(0);
+  const [maxReached, setMaxReached] = useState(0);
+  const [patientId, setPatientId] = useState<string>(params.patient || params.prefill_patient || "");
+  const [v, setV] = useState<CdsInputs>({ ...EMPTY, organism: params.organism || params.prefill_organism || "" });
+  const [addAgent, setAddAgent] = useState("");
+  const [error, setError] = useState<string | null>(null);
+  const set = <K extends keyof CdsInputs>(k: K, val: CdsInputs[K]) => setV((s) => ({ ...s, [k]: val }));
+
   useEffect(() => {
-    if (!authLoading && !isAuthenticated) {
-      router.replace("/login");
+    if (!authLoading && !isAuthenticated) router.replace("/login");
+  }, [authLoading, isAuthenticated]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const orgs = useQuery({ queryKey: ["organisms"], queryFn: api.getOrganisms, enabled: isAuthenticated });
+  const patients = useQuery({ queryKey: ["patients"], queryFn: api.getPatients, enabled: isAuthenticated && canSeePatients });
+  const record = useQuery({ queryKey: ["patient-record", patientId], queryFn: () => api.getPatientRecord(patientId), enabled: !!patientId && canSeePatients });
+
+  // Filling from the record happens once per patient chosen, so later edits stick.
+  const [filledFor, setFilledFor] = useState("");
+  useEffect(() => {
+    if (record.data && filledFor !== patientId) {
+      const filled = inputsFromRecord(record.data);
+      setV((s) => ({ ...filled, organism: filled.organism || s.organism, site: filled.site || s.site }));
+      setFilledFor(patientId);
     }
-  }, [authLoading, isAuthenticated]);
+  }, [record.data, patientId, filledFor]);
 
-  // 1. Read pre-filled patient data from the Patient Chart
-  const {
-    prefill_organism,
-    prefill_allergy,
-    prefill_pregnant,
-    prefill_renal,
-    prefill_site,
-    prefill_esbl,
-    prefill_carbapenemase,
-    prefill_mrsa,
-    prefill_susceptibility,
-    prefill_patient,
-  } = useLocalSearchParams();
+  const mutation = useMutation({ mutationFn: (payload: any) => api.getCDSRecommendation(payload) });
 
-  // 2. Fetch Organisms for the selector
-  const { data: organisms, isLoading: loadingOrgs } = useQuery({
-    queryKey: ["organisms"],
-    queryFn: api.getOrganisms,
-    enabled: isAuthenticated,
+  const patient = record.data?.patient;
+  const org = (orgs.data ?? []).find((o: any) => o.id === v.organism);
+  const panel = useMemo(() => {
+    const base = panelFor(v.organism, v.specimen || (v.site === "urinary" ? "Urine" : ""));
+    return [...base, ...Object.keys(v.results).filter((a) => !base.includes(a))];
+  }, [v.organism, v.specimen, v.site, v.results]);
+  const flags = phenotypeFlags(v.organism, v.results);
+
+  // Suggest markers from the S/I/R entered, without overriding a manual choice.
+  useEffect(() => {
+    const lower = Object.fromEntries(Object.entries(v.results).map(([k, r]) => [k.toLowerCase(), r]));
+    const anyR = (list: string[]) => list.some((d) => lower[d] === "R");
+    const entero = ["ecoli", "kpneumo", "ecloacae", "styphi", "shigella"].includes(v.organism);
+    setV((s) => ({
+      ...s,
+      esbl: s.esbl || (entero && anyR(["ceftriaxone", "cefotaxime", "ceftazidime"])),
+      carbapenemase: s.carbapenemase || (entero && anyR(["meropenem", "imipenem", "ertapenem"])),
+      mrsa: s.mrsa || (v.organism === "saureus" && anyR(["cefoxitin", "oxacillin"])),
+    }));
+  }, [v.results, v.organism]);
+
+  const generate = () => mutation.mutate({
+    organism_id: v.organism, infection_site: v.site, allergy_penicillin: v.allergy, pregnant: v.pregnant,
+    renal_impairment: v.renal, severe: v.severe, esbl: v.esbl, carbapenemase: v.carbapenemase, mrsa: v.mrsa,
+    culture_susceptibility: v.results,
   });
 
-  // 3. State for Patient Factors (Initialized with Patient Chart data)
-  const [selectedOrgId, setSelectedOrgId] = useState<string | null>(
-    (prefill_organism as string) || null
-  );
-  const [allergy, setAllergy] = useState(prefill_allergy === "true");
-  const [pregnant, setPregnant] = useState(prefill_pregnant === "true");
-  const [renal, setRenal] = useState(prefill_renal === "true");
-  const [severe, setSevere] = useState(false);
-  const [site, setSite] = useState((prefill_site as string) || "");
-  const [esbl, setEsbl] = useState(prefill_esbl === "true");
-  const [carbapenemase, setCarbapenemase] = useState(prefill_carbapenemase === "true");
-  const [mrsa, setMrsa] = useState(prefill_mrsa === "true");
-  const [susceptibilityText, setSusceptibilityText] = useState((prefill_susceptibility as string) || "");
-
-  // 4. Mutation to call the CDS Engine
-  const mutation = useMutation({
-    mutationFn: (payload: any) => api.getCDSRecommendation(payload),
-    onError: (error: any) => {
-      Alert.alert("Error", error.message || "Failed to generate recommendation");
-    },
-  });
-
-  const handleGenerate = () => {
-    if (!selectedOrgId) {
-      Alert.alert("Selection Required", "Please select an organism first.");
-      return;
-    }
-    mutation.mutate({
-      organism_id: selectedOrgId,
-      allergy_penicillin: allergy,
-      pregnant: pregnant,
-      renal_impairment: renal,
-      severe: severe,
-      infection_site: site,
-      culture_susceptibility: parseSusceptibility(susceptibilityText),
-      esbl,
-      carbapenemase,
-      mrsa,
-    });
+  const go = (to: number) => { setError(null); setStep(to); setMaxReached((m) => Math.max(m, to)); };
+  const next = () => {
+    if (step === 0 && !v.organism) { setError("Choose the organism"); return; }
+    if (step === 2) generate();
+    if (step < 3) go(step + 1);
   };
+  const restart = () => { setV(EMPTY); setPatientId(""); setFilledFor(""); mutation.reset(); setStep(0); setMaxReached(0); };
 
-  const result = mutation.data;
+  if (authLoading || !isAuthenticated) return <LoadingState />;
 
-  // Show loading state while checking auth
-  if (authLoading) {
-    return (
-      <View style={{ flex: 1, justifyContent: "center", alignItems: "center", backgroundColor: colors.background }}>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
-  }
-
-  return (
-    <Screen wide={false}>
-      <PageHeader
-        back={prefill_patient ? `/patient/${prefill_patient}` : undefined}
-        title="Decision support"
-        subtitle={prefill_patient
-          ? "Filled in from the patient record and latest culture. Check each item before generating."
-          : "Choose the pathogen and patient factors to get first-line, alternative and reserve options."}
-      />
-
-      <View style={styles.column}>
-        {/* Organism Selector */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>1. Select Pathogen</Text>
-          {loadingOrgs && <ActivityIndicator color={colors.primary} />}
-          <View style={styles.chipContainer}>
-            {organisms?.map((org: any) => (
-              <TouchableOpacity
-                key={org.id}
-                style={[
-                  styles.chip,
-                  selectedOrgId === org.id && styles.chipSelected,
-                ]}
-                onPress={() => setSelectedOrgId(org.id)}
-              >
-                <Text
-                  style={[
-                    styles.chipText,
-                    selectedOrgId === org.id && styles.chipTextSelected,
-                  ]}
-                >
-                  {org.name}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-        </View>
-
-        {/* Patient Factors */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>2. Patient Factors</Text>
-          <View style={styles.card}>
-            <ToggleRow label="Penicillin / Beta-lactam Allergy" value={allergy} onValueChange={setAllergy} styles={styles} colors={colors} />
-            <ToggleRow label="Pregnant" value={pregnant} onValueChange={setPregnant} styles={styles} colors={colors} />
-            <ToggleRow label="Renal Impairment" value={renal} onValueChange={setRenal} styles={styles} colors={colors} />
-            <ToggleRow label="Severe / Septic Presentation" value={severe} onValueChange={setSevere} styles={styles} colors={colors} />
-          </View>
-        </View>
-
-        {/* Infection site */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>3. Infection Site</Text>
-          <View style={styles.chipContainer}>
-            {SITES.map((option) => (
-              <TouchableOpacity
-                key={option.value || "unspecified"}
-                style={[styles.chip, site === option.value && styles.chipSelected]}
-                onPress={() => setSite(option.value)}
-              >
-                <Text
-                  style={[styles.chipText, site === option.value && styles.chipTextSelected]}
-                >
-                  {option.label}
-                </Text>
-              </TouchableOpacity>
-            ))}
-          </View>
-          <Text style={styles.helperText}>
-            The site changes which agents are appropriate, for example
-            nitrofurantoin is urine-only.
-          </Text>
-        </View>
-
-        {/* Resistance markers */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>4. Resistance Markers</Text>
-          <View style={styles.card}>
-            <ToggleRow label="ESBL producer" value={esbl} onValueChange={setEsbl} styles={styles} colors={colors} />
-            <ToggleRow label="Carbapenemase producer (CRE/CPE)" value={carbapenemase} onValueChange={setCarbapenemase} styles={styles} colors={colors} />
-            <ToggleRow label="MRSA (mecA positive)" value={mrsa} onValueChange={setMrsa} styles={styles} colors={colors} />
-          </View>
-        </View>
-
-        {/* Culture susceptibility */}
-        <View style={styles.section}>
-          <Text style={styles.sectionTitle}>5. Culture Susceptibility (optional)</Text>
-          <View style={styles.card}>
-            <TextInput
-              style={[styles.input, { color: colors.text }]}
-              value={susceptibilityText}
-              onChangeText={setSusceptibilityText}
-              placeholder="e.g. Ceftriaxone: R, Nitrofurantoin: S"
-              placeholderTextColor={colors.subtext}
-              multiline
-              autoCapitalize="words"
-              accessibilityLabel="Culture susceptibility results"
-            />
-            <Text style={styles.helperText}>
-              Enter one drug per entry as Drug: S, I or R. Results drive the
-              recommendation and override empirical choices.
-            </Text>
-          </View>
-        </View>
-
-        {/* Action Button */}
-        <TouchableOpacity
-          style={[styles.button, (!selectedOrgId || mutation.isPending) && styles.buttonDisabled]}
-          onPress={handleGenerate}
-          disabled={!selectedOrgId || mutation.isPending}
-        >
-          <Text style={styles.buttonText}>
-            {mutation.isPending ? "Analyzing protocol..." : "Generate Recommendation"}
-          </Text>
-        </TouchableOpacity>
-
-        {/* Results */}
-        {result && (
-          <View style={styles.section}>
-            <Text style={styles.sectionTitle}>6. Treatment Protocol</Text>
-
-            {result.culture_directed && (
-              <View style={styles.badge}>
-                <Text style={styles.badgeText}>Culture-directed recommendation</Text>
-              </View>
-            )}
-
-            {/* Warnings */}
-            {result.warnings && result.warnings.length > 0 && (
-              <View style={styles.warningBox}>
-                <Text style={styles.warningTitle}>Safety Warnings</Text>
-                {result.warnings.map((warning: string, idx: number) => (
-                  <Text key={idx} style={styles.warningText}>• {warning}</Text>
-                ))}
-              </View>
-            )}
-
-            {/* First Line */}
-            <ResultCard title="First-Line" color={colors.access} items={result.first_line} styles={styles} />
-
-            {/* Second Line */}
-            <ResultCard title="Second-Line" color={colors.watch} items={result.second_line} styles={styles} />
-
-            {/* Reserve */}
-            <ResultCard title="Reserve" color={colors.reserve} items={result.reserve} styles={styles} />
-
-            {/* Avoid */}
-            {result.avoid && result.avoid.length > 0 && (
-              <ResultCard title="Avoid / Contraindicated" color={colors.subtext} items={result.avoid} isAvoid styles={styles} />
-            )}
-
-            {/* Reasoning */}
-            <View style={styles.reasoningBox}>
-              <Text style={styles.reasoningTitle}>Clinical Reasoning</Text>
-              {result.reasoning.map((reason: string, idx: number) => (
-                <Text key={idx} style={styles.reasoningText}>• {reason}</Text>
-              ))}
-              <Text style={styles.duration}>Duration: {result.duration}</Text>
-            </View>
-          </View>
-        )}
-
-        {!result && !mutation.isPending ? (
-          <Callout tone="info" title="How recommendations are made">
-            Options follow Uganda Clinical Guidelines 2023 and WHO AWaRe, adjusted for allergy, pregnancy, renal function, the site of infection and any culture results you enter. Culture results override empirical choices.
-          </Callout>
-        ) : null}
-        <View style={{ marginTop: 16 }}>
-          <Callout tone="warning" title="Clinical judgement required">
-            Decision support does not replace assessment of the patient, the current national guideline or specialist advice.
-          </Callout>
-        </View>
-      </View>
-    </Screen>
-  );
-}
-
-// Helper Components
-function ToggleRow({ label, value, onValueChange, styles, colors }: any) {
-  return (
-    <View style={styles.toggleRow}>
-      <Text style={styles.toggleLabel}>{label}</Text>
-      <Switch
-        value={value}
-        onValueChange={onValueChange}
-        trackColor={{ false: colors.border, true: colors.primary }}
-        thumbColor={value ? colors.surface : colors.surfaceAlt}
-      />
-    </View>
-  );
-}
-
-function ResultCard({ title, color, items, isAvoid, styles }: any) {
-  if (!items || items.length === 0) return null;
-  return (
-    <View style={[styles.resultCard, { borderLeftColor: color }]}>
-      <Text style={[styles.resultTitle, { color }]}>{title}</Text>
-      {items.map((item: string, idx: number) => (
-        <Text key={idx} style={styles.resultItem}>
-          {isAvoid ? "– " : "• "} {item}
-        </Text>
-      ))}
-    </View>
-  );
-}
-
-function makeStyles(c: Palette) {
-  return StyleSheet.create({
-    container: { flex: 1, backgroundColor: c.background },
-    header: {
-      backgroundColor: c.surface,
-      padding: 20,
-      borderBottomWidth: 1,
-      borderBottomColor: c.border,
-      marginBottom: 20,
-    },
-    headerInner: { maxWidth: 720, width: "100%", alignSelf: "center" },
-    title: { color: c.text, fontSize: 22, fontWeight: "800" },
-    subtitle: { color: c.subtext, marginTop: 4, fontSize: 13 },
-    column: { maxWidth: 720, width: "100%", alignSelf: "center" },
-    section: { paddingHorizontal: 20, marginBottom: 24 },
-    sectionTitle: { fontSize: 16, fontWeight: "700", color: c.text, marginBottom: 12 },
-    chipContainer: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
-    chip: {
-      paddingHorizontal: 16,
-      paddingVertical: 8,
-      borderRadius: 20,
-      backgroundColor: c.surface,
-      borderWidth: 1,
-      borderColor: c.border,
-    },
-    chipSelected: { backgroundColor: c.primary, borderColor: c.primary },
-    chipText: { color: c.text, fontWeight: "600" },
-    chipTextSelected: { color: c.onPrimary },
-    card: {
-      backgroundColor: c.surface,
-      padding: 16,
-      borderRadius: 16,
-      borderWidth: 1,
-      borderColor: c.border,
-    },
-    toggleRow: {
-      flexDirection: "row",
-      justifyContent: "space-between",
-      alignItems: "center",
-      paddingVertical: 12,
-      borderBottomWidth: 1,
-      borderBottomColor: c.border,
-    },
-    toggleLabel: { fontSize: 15, color: c.text, flex: 1 },
-    button: {
-      backgroundColor: c.primary,
-      marginHorizontal: 20,
-      padding: 16,
-      borderRadius: 12,
-      alignItems: "center",
-      marginBottom: 30,
-    },
-    buttonDisabled: { opacity: 0.5 },
-    buttonText: { color: c.onPrimary, fontSize: 16, fontWeight: "bold" },
-    resultCard: {
-      backgroundColor: c.surface,
-      padding: 16,
-      borderRadius: 12,
-      borderLeftWidth: 4,
-      marginBottom: 12,
-      borderWidth: 1,
-      borderColor: c.border,
-    },
-    resultTitle: {
-      fontSize: 14,
-      fontWeight: "800",
-      marginBottom: 8,
-      textTransform: "uppercase",
-      letterSpacing: 0.5,
-    },
-    resultItem: { fontSize: 15, color: c.text, lineHeight: 22 },
-    reasoningBox: {
-      backgroundColor: c.surfaceAlt,
-      padding: 16,
-      borderRadius: 12,
-      borderWidth: 1,
-      borderColor: c.border,
-      marginTop: 8,
-    },
-    reasoningTitle: { fontSize: 14, fontWeight: "700", color: c.subtext, marginBottom: 8 },
-    reasoningText: { fontSize: 13, color: c.text, lineHeight: 20, marginBottom: 4 },
-    duration: {
-      fontSize: 14,
-      fontWeight: "600",
-      color: c.primary,
-      marginTop: 12,
-      borderTopWidth: 1,
-      borderTopColor: c.border,
-      paddingTop: 12,
-    },
-    helperText: {
-      fontSize: 12,
-      color: c.subtext,
-      lineHeight: 18,
-      marginTop: 8,
-    },
-    input: {
-      minHeight: 64,
-      borderWidth: 1,
-      borderColor: c.border,
-      borderRadius: 10,
-      padding: 12,
-      fontSize: 14,
-      textAlignVertical: "top",
-      backgroundColor: c.background,
-    },
-    badge: {
-      alignSelf: "flex-start",
-      backgroundColor: c.access,
-      paddingHorizontal: 10,
-      paddingVertical: 4,
-      borderRadius: 12,
-      marginBottom: 12,
-    },
-    badgeText: {
-      color: c.onPrimary,
-      fontSize: 12,
-      fontWeight: "700",
-    },
-    warningBox: {
-      backgroundColor: c.surfaceAlt,
-      borderWidth: 1,
-      borderColor: c.watch,
-      borderRadius: 12,
-      padding: 14,
-      marginBottom: 12,
-    },
-    warningTitle: {
-      fontSize: 13,
-      fontWeight: "800",
-      color: c.watch,
-      marginBottom: 6,
-      textTransform: "uppercase",
-      letterSpacing: 0.4,
-    },
-    warningText: {
-      fontSize: 13,
-      color: c.text,
-      lineHeight: 19,
-      marginBottom: 4,
-    },
+  const sir = (agent: string, val: "S" | "I" | "R") => setV((s) => {
+    const results = { ...s.results };
+    if (results[agent] === val) delete results[agent]; else results[agent] = val;
+    return { ...s, results };
   });
+
+  const orgOptions = (orgs.data ?? []).map((o: any) => ({ value: o.id, label: o.name, description: o.gram }));
+  const patientOptions = (patients.data ?? []).map((p: any) => ({
+    value: String(p.id), label: p.name,
+    description: [p.hospital_number, p.ward, p.diagnosis].filter(Boolean).join(" · "),
+  }));
+
+  const summaryLine = [patient?.name, org?.name, SITES.find((s) => s.value === v.site && s.value)?.label,
+    Object.keys(v.results).length ? `${Object.keys(v.results).length} results` : null].filter(Boolean).join(" · ");
+
+  const body = [
+    <Card key="who">
+      {canSeePatients ? (
+        <Field label="Patient (optional)" hint="Fills in allergies, pregnancy, kidney function, site and the latest culture.">
+          <Select value={patientId} options={patientOptions} searchable title="Patient" placeholder="Choose a patient…"
+            onChange={(id) => { setPatientId(id); setFilledFor(""); }} />
+        </Field>
+      ) : null}
+      {record.isFetching ? <Text style={{ color: colors.subtext, fontSize: 13, marginBottom: 8 }}>Reading the patient record…</Text> : null}
+      {patient && filledFor === patientId ? (
+        <View style={{ marginBottom: 12 }}>
+          <Callout tone="success" title={`Filled in from ${patient.name}'s record`}>
+            {record.data?.labs.length ? "Organism and susceptibility come from the latest culture. Check each step." : "No culture on record yet: choose the organism below."}
+          </Callout>
+        </View>
+      ) : null}
+      <Field label="Organism" required error={error && step === 0 ? error : undefined}>
+        <Select value={v.organism} options={orgOptions} searchable title="Organism" placeholder="Choose the organism"
+          onChange={(o) => { setV((s) => ({ ...s, organism: o, results: o === s.organism ? s.results : {}, esbl: false, carbapenemase: false, mrsa: false })); setError(null); }}
+          invalid={!!error && step === 0} />
+      </Field>
+      <Field label="Site of infection" hint="The site changes which drugs work, e.g. nitrofurantoin treats only the bladder.">
+        <Select value={v.site} options={SITES} onChange={(s) => set("site", s)} title="Site of infection" />
+      </Field>
+    </Card>,
+
+    <Card key="factors" padded>
+      <ToggleRow label="Penicillin or beta-lactam allergy" hint="Removes penicillins and other beta-lactams" value={v.allergy} onChange={(x) => set("allergy", x)} />
+      {patient?.sex !== "Male" ? (
+        <ToggleRow label="Pregnant" hint="Removes fluoroquinolones, aminoglycosides, co-trimoxazole" value={v.pregnant} onChange={(x) => set("pregnant", x)} />
+      ) : null}
+      <ToggleRow label="Kidney impairment" hint="Shows dose adjustments for each option" value={v.renal} onChange={(x) => set("renal", x)} />
+      <ToggleRow label="Severe illness or sepsis" hint="Removes bladder-only drugs and asks for broad cover and cultures" value={v.severe} onChange={(x) => set("severe", x)} last />
+    </Card>,
+
+    <View key="culture" style={{ gap: 16 }}>
+      <Card>
+        <Text style={{ color: colors.text, fontWeight: "700", fontSize: 15, marginBottom: 4 }}>Resistance markers</Text>
+        <Text style={{ color: colors.subtext, fontSize: 13, marginBottom: 8 }}>Ticked automatically from the results below; you can also set them from a lab report.</Text>
+        <ToggleRow label="ESBL producer" value={v.esbl} onChange={(x) => set("esbl", x)} />
+        <ToggleRow label="Carbapenemase producer (CRE)" value={v.carbapenemase} onChange={(x) => set("carbapenemase", x)} />
+        <ToggleRow label="MRSA" value={v.mrsa} onChange={(x) => set("mrsa", x)} last />
+      </Card>
+      <Card>
+        <Text style={{ color: colors.text, fontWeight: "700", fontSize: 15 }}>Susceptibility</Text>
+        <Text style={{ color: colors.subtext, fontSize: 13, marginTop: 2, marginBottom: 10 }}>
+          {org ? `Agents usually tested for ${org.name}. Leave untested agents blank. Tap again to clear.` : "Choose the organism first."}
+        </Text>
+        {panel.map((agent) => (
+          <View key={agent} style={{ flexDirection: "row", alignItems: "center", paddingVertical: 6, borderTopWidth: 1, borderTopColor: colors.border, gap: 8 }}>
+            <Text style={{ flex: 1, color: colors.text, fontSize: 14 }}>{agent}</Text>
+            {(["S", "I", "R"] as const).map((r) => {
+              const on = v.results[agent] === r;
+              const bg = r === "S" ? colors.access : r === "I" ? colors.watch : colors.reserve;
+              return (
+                <Pressable key={r} onPress={() => sir(agent, r)} accessibilityRole="radio" accessibilityState={{ selected: on }}
+                  accessibilityLabel={`${agent} ${r === "S" ? "susceptible" : r === "I" ? "intermediate" : "resistant"}`}
+                  style={{ width: 40, height: 34, borderRadius: 8, alignItems: "center", justifyContent: "center", borderWidth: 1,
+                    borderColor: on ? bg : colors.border, backgroundColor: on ? bg : colors.surface }}>
+                  <Text style={{ fontWeight: "800", color: on ? "#fff" : colors.subtext }}>{r}</Text>
+                </Pressable>
+              );
+            })}
+          </View>
+        ))}
+        {v.organism ? (
+          <View style={{ marginTop: 10 }}>
+            <Select value={addAgent} placeholder="Add another agent tested…" title="Add agent" searchable
+              options={EXTRA_AST_AGENTS.filter((a) => !panel.includes(a)).map((a) => ({ value: a, label: a }))}
+              onChange={(a) => { setV((s) => ({ ...s, results: { ...s.results, [a]: "S" } })); setAddAgent(""); }} />
+          </View>
+        ) : null}
+      </Card>
+      {flags.map((f, i) => <Callout key={i} tone={f.tone}>{f.text}</Callout>)}
+    </View>,
+
+    <ResultView key="result" loading={mutation.isPending} error={mutation.error as any} result={mutation.data}
+      onRetry={generate} patientId={patient ? String(patient.id) : ""} onRestart={restart} />,
+  ];
+
+  return (
+    <WizardFrame
+      title="Decision support"
+      back={patient ? `/patient/${patient.id}` : undefined}
+      steps={STEPS}
+      current={step}
+      maxReached={maxReached}
+      onJump={(i) => { if (i === 3) generate(); go(i); }}
+      onBack={() => go(step - 1)}
+      onNext={next}
+      nextLabel={step === 2 ? "Get recommendation" : "Next"}
+      nextIcon={step === 2 ? "medkit-outline" : "arrow-forward"}
+      summary={summaryLine}
+      error={error}
+      hideFooter={step === 3}
+    >
+      {body[step]}
+    </WizardFrame>
+  );
+}
+
+function ToggleRow({ label, hint, value, onChange, last }: { label: string; hint?: string; value: boolean; onChange: (v: boolean) => void; last?: boolean }) {
+  const { colors } = useTheme();
+  return (
+    <View style={{ flexDirection: "row", alignItems: "center", gap: 12, paddingVertical: 10, borderBottomWidth: last ? 0 : 1, borderBottomColor: colors.border }}>
+      <View style={{ flex: 1 }}>
+        <Text style={{ color: colors.text, fontSize: 15, fontWeight: "600" }}>{label}</Text>
+        {hint ? <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 2 }}>{hint}</Text> : null}
+      </View>
+      <Switch value={value} onValueChange={onChange} accessibilityLabel={label}
+        trackColor={{ false: colors.border, true: colors.primary }} thumbColor={colors.surface} />
+    </View>
+  );
+}
+
+function ResultView({ loading, error, result, onRetry, patientId, onRestart }: {
+  loading: boolean; error: any; result: any; onRetry: () => void; patientId: string; onRestart: () => void;
+}) {
+  const { colors } = useTheme();
+  const router = useRouter();
+  const [showWhy, setShowWhy] = useState(false);
+  if (loading) return <LoadingState label="Checking the protocol…" />;
+  if (error) return <Card><EmptyState icon="alert-circle-outline" title="No recommendation" message={error?.message ?? "Please try again."} action={<Button label="Try again" onPress={onRetry} />} /></Card>;
+  if (!result) return <Card><EmptyState icon="medkit-outline" title="Nothing to show yet" action={<Button label="Get recommendation" onPress={onRetry} />} /></Card>;
+
+  const tiers: { key: string; title: string; tone: "success" | "warning" | "danger"; items: string[] }[] = [
+    { key: "first", title: "First choice", tone: "success", items: result.first_line },
+    { key: "second", title: "Alternatives", tone: "warning", items: result.second_line },
+    { key: "reserve", title: "Reserve (last resort)", tone: "danger", items: result.reserve },
+  ];
+  const nothing = !result.first_line.length && !result.second_line.length && !result.reserve.length;
+
+  return (
+    <View style={{ gap: 14 }}>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8, alignItems: "center" }}>
+        <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700", fontStyle: "italic" }}>{result.organism}</Text>
+        {result.culture_directed ? <Badge label="Culture-directed" tone="success" icon="flask-outline" /> : <Badge label="Empirical" />}
+      </View>
+
+      {result.warnings.map((w: string, i: number) => <Callout key={i} tone="warning">{w}</Callout>)}
+      {nothing ? <Callout tone="danger" title="No suitable option in this protocol">Seek infectious-diseases or microbiology advice.</Callout> : null}
+
+      {tiers.filter((t) => t.items.length).map((t) => (
+        <Card key={t.key}>
+          <Badge label={t.title} tone={t.tone} />
+          {t.items.map((label) => {
+            const name = label.split(" (")[0];
+            const d = result.details?.[name] ?? {};
+            return (
+              <View key={label} style={{ marginTop: 10, paddingTop: 10, borderTopWidth: 1, borderTopColor: colors.border }}>
+                <View style={{ flexDirection: "row", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+                  <Text style={{ color: colors.text, fontSize: 16, fontWeight: "700" }}>{name}</Text>
+                  <AwareBadge category={d.aware} />
+                  {d.susceptibility === "S" ? <Badge label="Susceptible" tone="success" /> : d.susceptibility === "I" ? <Badge label="Intermediate: high dose" tone="warning" /> : null}
+                </View>
+                {d.dosing_adult ? <Text style={{ color: colors.text, fontSize: 13, marginTop: 4, lineHeight: 19 }}>{d.dosing_adult}</Text> : null}
+                {d.renal ? <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 2 }}>Kidney: {d.renal}</Text> : null}
+              </View>
+            );
+          })}
+        </Card>
+      ))}
+
+      <Card>
+        <Text style={{ color: colors.subtext, fontSize: 12, fontWeight: "700", textTransform: "uppercase" }}>Duration</Text>
+        <Text style={{ color: colors.text, fontSize: 14, marginTop: 4 }}>{result.duration}</Text>
+        {result.monitoring?.length ? (
+          <>
+            <Text style={{ color: colors.subtext, fontSize: 12, fontWeight: "700", textTransform: "uppercase", marginTop: 12 }}>Monitor</Text>
+            {result.monitoring.map((m: string, i: number) => <Text key={i} style={{ color: colors.text, fontSize: 13, marginTop: 4 }}>• {m}</Text>)}
+          </>
+        ) : null}
+      </Card>
+
+      {result.guideline ? (
+        <Card onPress={() => router.push("/guidelines")} accessibilityLabel={`Open guideline ${result.guideline.title}`}>
+          <View style={{ flexDirection: "row", gap: 10, alignItems: "center" }}>
+            <Ionicons name="book-outline" size={18} color={colors.primary} />
+            <View style={{ flex: 1 }}>
+              <Text style={{ color: colors.text, fontWeight: "700" }}>National guideline: {result.guideline.title}</Text>
+              <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 2 }}>{result.guideline.source} · section {result.guideline.section} · p. {result.guideline.pages}</Text>
+              <Text style={{ color: colors.text, fontSize: 13, marginTop: 4 }}>{result.guideline.summary}</Text>
+            </View>
+            <Ionicons name="chevron-forward" size={16} color={colors.subtext} />
+          </View>
+        </Card>
+      ) : null}
+
+      <Card>
+        <Pressable onPress={() => setShowWhy(!showWhy)} accessibilityRole="button" style={{ flexDirection: "row", alignItems: "center" }}>
+          <Text style={{ color: colors.text, fontWeight: "700", flex: 1 }}>Why these options{result.avoid.length ? ` · ${result.avoid.length} excluded` : ""}</Text>
+          <Ionicons name={showWhy ? "chevron-up" : "chevron-down"} size={16} color={colors.subtext} />
+        </Pressable>
+        {showWhy ? (
+          <View style={{ marginTop: 8, gap: 4 }}>
+            {result.avoid.map((a: string, i: number) => <Text key={`a${i}`} style={{ color: colors.danger, fontSize: 13 }}>✕ {a}</Text>)}
+            {result.reasoning.map((r: string, i: number) => <Text key={`r${i}`} style={{ color: colors.text, fontSize: 13, lineHeight: 19 }}>• {r}</Text>)}
+            <Text style={{ color: colors.subtext, fontSize: 12, marginTop: 6 }}>{result.basis}</Text>
+          </View>
+        ) : null}
+      </Card>
+
+      <Callout tone="warning" title="Clinical judgement required">
+        Decision support does not replace assessment of the patient, the national guideline or specialist advice.
+      </Callout>
+      <View style={{ flexDirection: "row", flexWrap: "wrap", gap: 8 }}>
+        {patientId ? <Button label="Back to patient to start a course" icon="person-outline" onPress={() => router.push(`/patient/${patientId}`)} /> : null}
+        <Button label="New recommendation" icon="refresh" variant="secondary" onPress={onRestart} />
+      </View>
+    </View>
+  );
 }
